@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { checkTerms, count, longDate, MODES, money, pct, SCOPES, type Mode, type Scope, type Terms } from './lib/app'
+import { BASES, cap, checkTerms, count, longDate, MEASURE_TEXT, MODES, money, pct, SCOPES, type Basis, type Mode, type Scope, type Terms } from './lib/app'
 
 export type Evidence = { field: string; quote: string }
 
@@ -22,6 +22,7 @@ export function TermsTable({ terms, evidence }: { terms: Terms; evidence?: Evide
         <dt>Discount</dt><dd>{pct(terms.discount_pct)} off list{quote('Discount') && <q>{quote('Discount')}</q>}</dd>
         <dt>Tier volume</dt><dd>Counted {SCOPE_OPTIONS[terms.tier_scope].toLowerCase()}{quote('Tier volume') && <q>{quote('Tier volume')}</q>}</dd>
         <dt>Tier pricing</dt><dd>{MODE_OPTIONS[terms.tier_mode ?? 'graduated']}{quote('Tier pricing') && <q>{quote('Tier pricing')}</q>}</dd>
+        {terms.minimum && <><dt>Minimum</dt><dd>{money(terms.minimum.monthly, cur)} a month in {MEASURE_TEXT[terms.minimum.basis]}; a shortfall is billed as “{terms.minimum.line}”{quote('Minimum') && <q>{quote('Minimum')}</q>}</dd></>}
       </dl>
       <div className="scroll">
         <table className="grid">
@@ -93,6 +94,16 @@ export function TermsEditor({ value, onChange }: { value: Draft; onChange: (t: D
         <label>Tier pricing<select value={value.tier_mode ?? 'graduated'} onChange={(e) => set({ tier_mode: e.target.value as Mode })}>
           {MODES.map((m) => <option key={m} value={m}>{MODE_OPTIONS[m]}</option>)}
         </select></label>
+      </div>
+      <div className="row">
+        <label className="short">Monthly minimum<input type="number" min="0" step="0.01" value={value.minimum?.monthly ?? ''} placeholder="None"
+          onChange={(e) => set({ minimum: e.target.value === '' ? null : { line: '', basis: 'net', ...value.minimum, monthly: Number(e.target.value) } })} /></label>
+        {value.minimum && <>
+          <label>Measured on<select value={value.minimum.basis} onChange={(e) => set({ minimum: { ...value.minimum!, basis: e.target.value as Basis } })}>
+            {BASES.map((b) => <option key={b} value={b}>{cap(MEASURE_TEXT[b])}</option>)}
+          </select></label>
+          <label>Shortfall line on invoices<input value={value.minimum.line} placeholder="As named on invoices" onChange={(e) => set({ minimum: { ...value.minimum!, line: e.target.value } })} /></label>
+        </>}
       </div>
       {value.products.map((p, i) => (
         <fieldset key={i} className="product">

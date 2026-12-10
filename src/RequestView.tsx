@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { cap, count, describeRule, money, shortDate } from './lib/app'
+import { cap, count, describeRule, MEASURE_LABEL, money, monthName, shortDate } from './lib/app'
 import { downloadCsv, type Snapshot } from './lib/request'
 
 /** The letter and the affected lines, as the vendor sees them through the link. */
@@ -29,6 +29,16 @@ export function RequestView({ snapshot, link }: { snapshot: Snapshot; link?: str
                 <td className="num">{money(i.billed, cur)}</td>
                 <td className="num">{money(i.expected, cur)}</td>
                 <td className="num over">{money(i.over, cur)}</td>
+              </tr>
+            ))}
+            {(snapshot.minimums ?? []).map((m) => (
+              <tr key={`${m.invoice}|${m.line}`}>
+                <td>{snapshot.minimum_line}, {monthName(m.month)}</td>
+                <td>{cap(m.basis ? MEASURE_LABEL[m.basis] : 'not reproduced')}</td>
+                <td className="num">1</td>
+                <td className="num">{money(m.billed, cur)}</td>
+                <td className="num">{money(m.expected, cur)}</td>
+                <td className="num over">{money(m.over, cur)}</td>
               </tr>
             ))}
           </tbody>

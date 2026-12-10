@@ -1,8 +1,8 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js'
-import type { Mode, Scope, Terms } from '../../shared/terms.mjs'
+import type { Basis, Mode, Scope, Terms } from '../../shared/terms.mjs'
 
-export type { Mode, Scope, Terms }
-export { checkTerms, MODES, SCOPES } from '../../shared/terms.mjs'
+export type { Basis, Mode, Scope, Terms }
+export { BASES, checkTerms, MODES, SCOPES } from '../../shared/terms.mjs'
 
 /** How a line was priced: tier count, tier mode and discount. */
 export type Rule = { scope: Scope; mode?: Mode; discount: number }
@@ -12,7 +12,7 @@ export const backend = createClient(import.meta.env.AMPLIFY_BACKEND_URL, import.
 // One invoice line as check_invoice reads it.
 export type InvoiceLine = { line: number; date: string; product: string; region: string; qty: number; amount: number }
 
-export type Status = 'contract' | 'rule' | 'unexplained' | 'not_rated'
+export type Status = 'contract' | 'rule' | 'minimum' | 'unexplained' | 'not_rated'
 // [line, date, product, region, qty, billed, contract amount, status, scope, discount, mode]
 export type LineResult = [number, string, string, string, number, number, number | null, Status, Scope | null, number | null, Mode | null]
 
@@ -52,7 +52,16 @@ export type Report = {
   contract_rule: { scope: Scope; mode: Mode; discount: number }
   contract_rules: { product: string; scope: Scope; mode: Mode }[]
   findings: Finding[]
+  /** Each minimum shortfall line, priced under the order form, with the usage it was measured against. */
+  minimums?: MinimumCheck[]
   lines: LineResult[]
+}
+/** What a shortfall line was measured against: usage after the discount, at list prices, as billed, or none. */
+export type Measure = Basis | 'billed' | 'full'
+export type MinimumCheck = {
+  line: number; month: string; billed: number; expected: number; monthly: number
+  contract_basis: Basis; basis: Measure | null
+  net: number | null; list: number | null; billed_usage: number | null
 }
 export type CheckedInvoice = { number: string; fileName: string; report: Report }
 
@@ -103,6 +112,23 @@ export const TOTAL_TEXT: Record<Scope, string> = {
   per_region: "the month's total in this region",
   per_day: "the day's total",
 }
+
+/** The usage a minimum is measured against, as a phrase. */
+export const MEASURE_TEXT: Record<Measure, string> = {
+  net: 'usage fees after the discount',
+  list: 'usage at list prices',
+  billed: 'usage fees as billed',
+  full: 'no usage at all',
+}
+/** The same, as a rule label. */
+export const MEASURE_LABEL: Record<Measure, string> = {
+  net: 'shortfall on usage after the discount',
+  list: 'shortfall on usage at list prices',
+  billed: 'shortfall on usage as billed',
+  full: 'the whole minimum',
+}
+/** The usage figure a minimum check measured, by basis. */
+export const usageOn = (m: MinimumCheck, b: Measure) => Number(b === 'net' ? m.net : b === 'list' ? m.list : b === 'billed' ? m.billed_usage : 0)
 
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 

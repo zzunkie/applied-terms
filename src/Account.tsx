@@ -137,12 +137,14 @@ function ContractForm({ existing, onSaved }: { existing?: ContractRow; onSaved?:
     else location.hash = `#/me/${(data as { id: string }).id}`
   }
 
+  // Editing happens inside the contract page's own <main>.
+  const Wrap = existing ? 'div' : 'main'
   return (
-    <main>
+    <Wrap>
       {!existing && <><a className="back" href="#/me">Your contracts</a><h1>Add a contract</h1></>}
       <label className="drop">
         <input type="file" accept="application/pdf,.pdf" disabled={!!busy} onChange={(e) => extract(e.target.files?.[0])} />
-        <span className="muted">Order form PDF (up to 3 MB, 10 a day). Amazon Nova reads the pricing into the table below through Amazon Bedrock. Check every value before saving.</span>
+        <span className="muted">Order form PDF (up to 3 MB, 10 a day). Amazon Nova 2 Lite reads the pricing into the table below through Amazon Bedrock. Check every value before saving.</span>
       </label>
       {busy && <p className="muted">{busy}</p>}
       {evidence.length > 0 && (
@@ -154,7 +156,7 @@ function ContractForm({ existing, onSaved }: { existing?: ContractRow; onSaved?:
       <TermsEditor value={draft} onChange={setDraft} />
       {error && <p className="error">{error}</p>}
       <p><button type="button" className="button" disabled={!!busy} onClick={save}>{existing ? 'Save changes' : 'Save the contract'}</button></p>
-    </main>
+    </Wrap>
   )
 }
 

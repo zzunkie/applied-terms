@@ -1,10 +1,13 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
-  asPriceChange, cap, contractRule, count, describeRule, MODE_LONG, versus, monthName, money, pct, priceChangeText, SCOPE_LONG, SCOPE_TEXT, shortDate, TOTAL_TEXT, totals,
-  type CheckedInvoice, type Finding, type LineResult, type Mode, type Rule, type Scope, type Terms,
+  asPriceChange, cap, contractRule, count, describeRule, MEASURE_LABEL, MEASURE_TEXT, MODE_LONG, usageOn, versus, monthName, money, pct, priceChangeText, SCOPE_LONG, SCOPE_TEXT, shortDate, TOTAL_TEXT, totals,
+  type CheckedInvoice, type Finding, type LineResult, type MinimumCheck, type Mode, type Rule, type Scope, type Terms,
 } from './lib/app'
 
 const RULE_COLORS = ['var(--rule-1)', 'var(--rule-2)', 'var(--rule-3)', 'var(--rule-4)']
+const MINIMUM_COLOR = 'var(--rule-4)'
+/** Shortfall lines billed differently from the order form. */
+const offMinimums = (inv: CheckedInvoice) => (inv.report.minimums ?? []).filter((m) => m.basis !== m.contract_basis)
 const ruleKey = (scope: Scope | null, mode: Mode | null | undefined, disc: number | null) => `${scope}|${mode ?? 'graduated'}|${Number(disc)}`
 // One color and one label per rule found, in the order rules first appear.
 type Legend = Map<string, { color: string; label: string }>
@@ -29,7 +32,7 @@ export function ReportView({ terms, invoices }: Props) {
       <p className="headline">
         {t.off === 0
           ? `All ${count(t.lines)} lines match the order form.`
-          : `${count(t.off)} of ${count(t.lines)} lines were billed under a different rule: ${versus(t.over, cur)}.`}
+          : `${count(t.off)} of ${count(t.lines)} lines ${t.off === 1 ? 'was' : 'were'} billed under a different rule: ${versus(t.over, cur)}.`}
         {t.unexplained > 0 && ` ${count(t.unexplained)} lines match no rule the app tries; they are listed below.`}
       </p>
 
@@ -39,12 +42,13 @@ export function ReportView({ terms, invoices }: Props) {
         {invoices.map((inv) => (
           <Fragment key={inv.number}>
             <h2>{inv.number}{inv.report.summary.first_date && <span className="muted"> · {monthName(inv.report.summary.first_date)}</span>}</h2>
-            {inv.report.findings.length === 0
+            {inv.report.findings.length === 0 && offMinimums(inv).length === 0
               ? <p className="ok">All {count(inv.report.summary.lines)} lines match the order form.</p>
               : [...inv.report.findings].sort((a, b) => Math.abs(Number(b.over)) - Math.abs(Number(a.over))).map((f) => (
                 <FindingView key={ruleKey(f.scope, f.mode, f.discount) + f.product} f={f} contract={contractRule(terms, f.product)} cur={cur}
                   unit={unitOf(terms, f.product)} color={legend.get(ruleKey(f.scope, f.mode, f.discount))!.color} />
               ))}
+            {offMinimums(inv).map((m) => <MinimumView key={m.line} m={m} terms={terms} cur={cur} hasFindings={inv.report.findings.length > 0} />)}
           </Fragment>
         ))}
       </section>
@@ -52,6 +56,10 @@ export function ReportView({ terms, invoices }: Props) {
       <LineTable terms={terms} invoices={invoices} cur={cur} legend={legend} />
     </>
   )
+}
+
+function minimumOf(invoices: CheckedInvoice[], invoice: string | undefined, line: number) {
+  return invoices.find((i) => i.number === invoice)?.report.minimums?.find((m) => m.line === line)
 }
 
 function unitOf(terms: Terms, product: string) {
@@ -100,6 +108,27 @@ function FindingView({ f, contract, cur, unit, color }: { f: Finding; contract: 
           {' '}Line {r.ruled_out_by.line} ({shortDate(r.ruled_out_by.date)}{r.ruled_out_by.region && `, ${r.ruled_out_by.region}`}, billed {money(r.ruled_out_by.billed, cur)}) does not fit it: that rule gives {money(r.ruled_out_by.rival_amount, cur)}.
         </p>
       )}
+    </article>
+  )
+}
+
+/** A minimum shortfall line billed against different usage from the order form's. */
+function MinimumView({ m, terms, cur, hasFindings }: { m: MinimumCheck; terms: Terms; cur: string; hasFindings: boolean }) {
+  const name = terms.minimum?.line ?? 'Minimum shortfall'
+  const basis = m.basis
+  return (
+    <article className="finding" style={{ borderColor: MINIMUM_COLOR }}>
+      <h3>{name}, {monthName(m.month)}: {basis ? MEASURE_LABEL[basis] : 'not reproduced'}</h3>
+      <p className="figures">1 line · billed {money(Number(m.billed), cur)} · <strong>{versus(Number(m.billed) - Number(m.expected), cur)}</strong></p>
+      <p>
+        The order form sets a minimum of {money(Number(m.monthly), cur)} a month in {MEASURE_TEXT[m.contract_basis]}.
+        {' '}Under the order form, {monthName(m.month)} {MEASURE_TEXT[m.contract_basis]} total {money(usageOn(m, m.contract_basis), cur)}, so {Number(m.expected) > 0 ? <>the shortfall is {money(Number(m.expected), cur)}</> : 'there is no shortfall'}.
+        {' '}{basis === 'full'
+          ? <>The billed {money(Number(m.billed), cur)} is the whole minimum, as if there had been no usage.</>
+          : basis
+            ? <>The billed {money(Number(m.billed), cur)} is the minimum less {MEASURE_TEXT[basis]}, {money(usageOn(m, basis), cur)}{basis === 'billed' && hasFindings ? ', which include the differences above' : ''}.</>
+            : <>The billed {money(Number(m.billed), cur)} matches no way of measuring the shortfall the app tries.</>}
+      </p>
     </article>
   )
 }
@@ -162,7 +191,7 @@ function LineTable({ terms, invoices, cur, legend }: Props & { cur: string; lege
       if (invoice !== 'all' && inv.number !== invoice) continue
       for (const l of inv.report.lines) {
         const status = l[7]
-        if (filter === 'off' && status !== 'rule') continue
+        if (filter === 'off' && status !== 'rule' && status !== 'minimum') continue
         if (filter === 'unexplained' && status !== 'unexplained') continue
         out.push(Object.assign([...l] as LineResult, { invoice: inv.number }))
       }
@@ -208,6 +237,7 @@ function LineTable({ terms, invoices, cur, legend }: Props & { cur: string; lege
                   <td className={diff && Math.abs(diff) >= 0.005 ? 'num over' : 'num'}>{diff === null ? '' : money(diff, cur)}</td>
                   <td>
                     {status === 'rule' && <><i className="swatch" style={{ background: legend.get(ruleKey(scope, mode, disc))?.color }} /> {cap(describeRule({ scope: scope!, mode: mode ?? 'graduated', discount: disc! }, contractRule(terms, product)))}</>}
+                    {status === 'minimum' && <><i className="swatch" style={{ background: MINIMUM_COLOR }} /> {cap(MEASURE_LABEL[minimumOf(invoices, l.invoice, line)?.basis ?? 'full'])}</>}
                     {status === 'contract' && <span className="muted">Order form</span>}
                     {status === 'unexplained' && <span className="error">Not reproduced</span>}
                     {status === 'not_rated' && <span className="muted">No usage</span>}

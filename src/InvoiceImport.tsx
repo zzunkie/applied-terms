@@ -30,7 +30,7 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
     if (!file || FIELDS.some((f) => f.required && cols[f.field] === undefined)) return null
     return readInvoice(file.rows, cols)
   }, [file, cols])
-  const known = terms.products.map((p) => p.name)
+  const known = [...terms.products.map((p) => p.name), ...(terms.minimum?.line ? [terms.minimum.line] : [])]
   const unknown = read ? read.products.filter((p) => !known.includes(p)) : []
   const target = (p: string) => (known.includes(p) ? p : names[p] ?? SKIP)
 

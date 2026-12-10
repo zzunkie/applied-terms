@@ -81,8 +81,8 @@ function graduated(tiers, before, qty) {
 }
 const volume = (tiers, total, qty) => qty * tiers.find((t) => total > t.from && (t.to === null || total <= t.to)).list
 
-/** Amount of each line under rule(line) = {scope, mode, discount}. */
-function rate(terms, lines, rule) {
+/** Amount of each line under rule(line) = {scope, mode, discount}, in cents unless raw. */
+function rate(terms, lines, rule, raw = false) {
   const totals = new Map()
   for (const l of lines) for (const s of ['all_regions', 'per_region', 'per_day']) totals.set(s + key(s, l), (totals.get(s + key(s, l)) ?? 0) + l.qty)
   const running = new Map()
@@ -93,7 +93,8 @@ function rate(terms, lines, rule) {
     const before = running.get(k) ?? 0
     for (const s of ['all_regions', 'per_region', 'per_day']) running.set(s + key(s, l), (running.get(s + key(s, l)) ?? 0) + l.qty)
     const list = r.mode === 'volume' ? volume(p.tiers, totals.get(k), l.qty) : graduated(p.tiers, before, l.qty)
-    return round2((list / terms.unit_size) * (1 - r.discount / 100))
+    const amount = (list / terms.unit_size) * (1 - r.discount / 100)
+    return raw ? amount : round2(amount)
   })
 }
 
@@ -129,6 +130,30 @@ const cases = [
     billed: (l) => (l.product === 'Verify' ? { scope: 'all_regions', mode: 'volume', discount: 15 } : { scope: 'all_regions', mode: 'graduated', discount: 20 }),
   },
   {
+    name: 'minimum after discount, vendor charges the whole minimum on top of usage',
+    terms: { ...baseTerms, minimum: { monthly: 45000, line: 'Minimum Commitment True-Up' } },
+    billed: () => ({ scope: 'all_regions', mode: 'graduated', discount: 20 }),
+    trueUp: { basis: 'full', amount: (u) => u.monthly },
+  },
+  {
+    name: 'minimum at list prices, vendor measures usage after the discount',
+    terms: { ...baseTerms, minimum: { monthly: 50000, line: 'Minimum Commitment True-Up', basis: 'list' } },
+    billed: () => ({ scope: 'all_regions', mode: 'graduated', discount: 20 }),
+    trueUp: { basis: 'net', amount: (u) => Math.max(0, u.monthly - u.net) },
+  },
+  {
+    name: 'usage counted per region, and the shortfall taken from usage as billed',
+    terms: { ...baseTerms, minimum: { monthly: 45000, line: 'Minimum Commitment True-Up' } },
+    billed: () => ({ scope: 'per_region', mode: 'graduated', discount: 20 }),
+    trueUp: { basis: 'billed', amount: (u) => Math.max(0, u.monthly - u.billed) },
+  },
+  {
+    name: 'minimum billed as the order form says',
+    terms: { ...baseTerms, minimum: { monthly: 45000, line: 'Minimum Commitment True-Up' } },
+    billed: () => ({ scope: 'all_regions', mode: 'graduated', discount: 20 }),
+    trueUp: { basis: 'net', amount: (u) => Math.max(0, u.monthly - u.net) },
+  },
+  {
     name: 'monthly lines per region: contract across regions, vendor counts per region',
     terms: baseTerms,
     lines: () => monthly(2),
@@ -147,13 +172,30 @@ for (const c of cases) {
   const lines = c.lines?.() ?? usage(2)
   const billed = rate(c.terms, lines, c.billed)
   const contract = rate(c.terms, lines, (l) => contractRule(c.terms, l.product))
+  let trueUp = null
+  if (c.trueUp) {
+    const m = c.terms.minimum
+    const sum = (xs) => xs.reduce((a, b) => a + b, 0)
+    const u = { monthly: m.monthly, net: round2(sum(contract)), billed: round2(sum(billed)),
+      list: round2(sum(rate(c.terms, lines, (l) => ({ ...contractRule(c.terms, l.product), discount: 0 }), true))) }
+    const expected = round2(Math.max(0, m.monthly - (m.basis === 'list' ? u.list : u.net)))
+    trueUp = { line: lines.length + 1, amount: round2(c.trueUp.amount(u)), expected }
+  }
   const { data, error } = await backend.rpc('check_invoice', {
     p_terms: c.terms,
-    p_lines: lines.map((l, i) => ({ ...l, amount: billed[i] })),
+    p_lines: [...lines.map((l, i) => ({ ...l, amount: billed[i] })),
+      ...(trueUp ? [{ line: trueUp.line, date: '2026-03-01', product: c.terms.minimum.line, region: '', qty: 1, amount: trueUp.amount }] : [])],
   })
   if (error) { console.error(c.name, error); process.exit(1) }
   let bad = 0
-  data.lines.forEach(([line, , product, , , , expected, status, scope, disc, mode], i) => {
+  if (trueUp) {
+    const t = data.minimums[0]
+    const want = c.trueUp.basis === (c.terms.minimum.basis ?? 'net') ? 'contract' : 'minimum'
+    const status = data.lines.find((x) => x[0] === trueUp.line)[7]
+    const ok = t && t.basis === c.trueUp.basis && Math.abs(Number(t.expected) - trueUp.expected) < 0.001 && status === want
+    if (!ok) { bad++; console.log('   true-up mismatch', { got: t, status, want, planted: c.trueUp.basis, trueUp }) }
+  }
+  data.lines.filter((x) => !trueUp || x[0] !== trueUp.line).forEach(([line, , product, , , , expected, status, scope, disc, mode], i) => {
     const differs = Math.abs(billed[i] - contract[i]) > 0.001
     const planted = c.billed(lines[i])
     const ok = Math.abs(Number(expected) - contract[i]) < 0.001 && (differs
@@ -162,7 +204,8 @@ for (const c of cases) {
     if (!ok) { bad++; if (bad <= 3) console.log('   mismatch', { line, product, status, scope, mode, disc, planted, billed: billed[i], contract: contract[i], expected }) }
   })
   const s = data.summary
-  console.log(`${bad ? 'FAIL' : 'ok  '} ${c.name}: ${s.off_contract}/${s.lines} lines off contract, over ${s.over}; findings ${data.findings.map((f) => `${f.product} ${f.scope}/${f.mode}/${f.discount}%`).join(', ') || 'none'}`)
+  const tu = data.minimums?.[0]
+  console.log(`${bad ? 'FAIL' : 'ok  '} ${c.name}: ${s.off_contract}/${s.lines} lines off contract, over ${s.over}; findings ${data.findings.map((f) => `${f.product} ${f.scope}/${f.mode}/${f.discount}%`).join(', ') || 'none'}${tu ? `; true-up billed ${tu.billed} on ${tu.basis}, order form ${tu.expected}` : ''}`)
   failed += bad
 }
 process.exit(failed ? 1 : 0)

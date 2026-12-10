@@ -25,6 +25,7 @@ const bedrock = new BedrockRuntimeClient({ region: process.env.BEDROCK_REGION ??
 const SCOPE = ['all_regions', 'per_region', 'per_day']
 // Plain-language names for the two ways a tier price can apply; the app calls them graduated and volume.
 const PRICING = { units_within_each_tier: 'graduated', all_units_at_reached_tier: 'volume' }
+const BASIS = { fees_after_discount: 'net', usage_at_list_prices: 'list' }
 
 // Each quote comes before the value read from it, so the model copies the sentence first.
 const TOOL = {
@@ -32,7 +33,7 @@ const TOOL = {
   description: 'Record the usage pricing terms found in the order form.',
   inputSchema: { json: {
     type: 'object',
-    required: ['vendor', 'name', 'discount_quote', 'discount_pct', 'unit_size', 'tier_scope_quote', 'tier_scope', 'tier_pricing_quote', 'tier_pricing', 'products'],
+    required: ['vendor', 'name', 'discount_quote', 'discount_pct', 'unit_size', 'tier_scope_quote', 'tier_scope', 'tier_pricing_quote', 'tier_pricing', 'minimum_quote', 'minimum_monthly', 'products'],
     properties: {
       vendor: { type: 'string', description: 'The provider (vendor) company name.' },
       name: { type: 'string', description: 'Order form number, or the document title if it has no number.' },
@@ -48,6 +49,11 @@ const TOOL = {
       tier_pricing_quote: { type: 'string', description: 'The sentence that says how tier prices apply, copied exactly: whether each unit is charged the price of the tier it falls in (graduated or incremental pricing), or every unit is charged the one price of the tier the total reaches (volume or all-units pricing). It is often next to the sentence about how tier volume is counted. Empty if the form does not say.' },
       tier_pricing: { type: 'string', enum: Object.keys(PRICING),
         description: 'As that sentence says. units_within_each_tier: a tier price applies only to the units that fall inside that tier, so one month mixes several prices. all_units_at_reached_tier: the tier the total reaches sets a single price for every unit. units_within_each_tier if the form does not say.' },
+      minimum_quote: { type: 'string', description: 'The sentence that commits the customer to a minimum amount of usage each month, copied exactly. Empty if the form has none.' },
+      minimum_monthly: { type: 'number', description: 'That minimum for one calendar month, in the contract currency. 0 if the form has no monthly minimum.' },
+      minimum_basis: { type: 'string', enum: Object.keys(BASIS),
+        description: 'As that sentence says: fees_after_discount if usage counts toward the minimum at the discounted prices, usage_at_list_prices if at list prices. fees_after_discount if it does not say.' },
+      minimum_line: { type: 'string', description: 'The name the form gives the invoice charge for a shortfall below the minimum (for example "Minimum Commitment True-Up"). Empty if it gives none.' },
       products: { type: 'array', items: {
         type: 'object', required: ['name', 'quote', 'tiers'],
         properties: {
@@ -128,12 +134,16 @@ async function extractTerms(req, res) {
     ...input,
     tier_mode: PRICING[input.tier_pricing],
     products: Array.isArray(input.products) ? input.products.map((p) => ({ ...p, tier_mode: PRICING[p?.tier_pricing] })) : input.products,
+    minimum: Number(input.minimum_monthly) > 0
+      ? { monthly: input.minimum_monthly, line: input.minimum_line ?? '', basis: BASIS[input.minimum_basis] ?? 'net' }
+      : null,
   })
   const quote = (field, q) => (typeof q === 'string' && q.trim() ? [{ field, quote: q.trim().slice(0, 600) }] : [])
   const evidence = [
     ...quote('Discount', input.discount_quote),
     ...quote('Tier volume', input.tier_scope_quote),
     ...quote('Tier pricing', input.tier_pricing_quote),
+    ...(Number(input.minimum_monthly) > 0 ? quote('Minimum', input.minimum_quote) : []),
     ...(Array.isArray(input.products) ? input.products.slice(0, 50).flatMap((p) => quote(String(p?.name ?? '').slice(0, 200), p?.quote)) : []),
   ]
   send(res, 200, { terms, problems, evidence, usage: out.usage })

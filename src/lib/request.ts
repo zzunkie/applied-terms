@@ -1,8 +1,9 @@
-import { asPriceChange, contractRule, describeRule, MODE_LONG, money, pct, priceChangeText, SCOPE_LONG, shortDate, type CheckedInvoice, type Mode, type Rule, type Scope, type Terms } from './app'
+import { asPriceChange, contractRule, describeRule, MEASURE_TEXT, MODE_LONG, money, monthName, pct, priceChangeText, SCOPE_LONG, shortDate, usageOn, type Basis, type CheckedInvoice, type Measure, type Mode, type Rule, type Scope, type Terms } from './app'
 
 // A correction request: what the user sends the vendor, frozen when it is created.
-// [invoice, line, date, product, region, qty, billed, order form amount, scope, discount, mode]
-export type RequestLine = [string, number, string, string, string, number, number, number, Scope, number, Mode?]
+// [invoice, line, date, product, region, qty, billed, order form amount, scope, discount, mode];
+// scope and discount are null on a minimum shortfall line.
+export type RequestLine = [string, number, string, string, string, number, number, number, Scope | null, number | null, Mode?]
 export type RequestItem = {
   scope: Scope
   mode?: Mode
@@ -18,6 +19,11 @@ export type RequestItem = {
   expected: number
   over: number
 }
+/** A minimum shortfall line billed against different usage from the order form's. */
+export type MinimumItem = {
+  invoice: string; line: number; month: string; basis: Measure | null; contract_basis: Basis
+  monthly: number; billed: number; expected: number; over: number; usage: number; contract_usage: number
+}
 export type Snapshot = {
   vendor: string
   customer: string | null
@@ -25,6 +31,8 @@ export type Snapshot = {
   currency: string
   contract_rule: { scope: Scope; mode?: Mode; discount: number }
   items: RequestItem[]
+  minimum_line?: string
+  minimums?: MinimumItem[]
   total_over: number
   letter: string
   lines: RequestLine[]
@@ -71,9 +79,20 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     .filter((i) => i.over > 0)
     .sort((a, b) => a.first_date.localeCompare(b.first_date))
   const kept = new Set(items.flatMap((i) => i.products.map((p) => keyOf(p, i.scope, i.mode ?? 'graduated', i.discount))))
-  lines = lines.filter((l) => kept.has(keyOf(l[3], l[8], l[10] ?? 'graduated', l[9])))
+  lines = lines.filter((l) => kept.has(keyOf(l[3], l[8]!, l[10] ?? 'graduated', l[9]!)))
+  const minimums: MinimumItem[] = []
+  for (const inv of invoices) for (const m of inv.report.minimums ?? []) {
+    const over = round2(Number(m.billed) - Number(m.expected))
+    if (m.basis === m.contract_basis || over <= 0) continue
+    minimums.push({
+      invoice: inv.number, line: m.line, month: m.month, basis: m.basis, contract_basis: m.contract_basis, monthly: Number(m.monthly),
+      billed: Number(m.billed), expected: Number(m.expected), over, usage: m.basis ? usageOn(m, m.basis) : 0, contract_usage: usageOn(m, m.contract_basis),
+    })
+    const l = inv.report.lines.find((x) => x[0] === m.line)
+    if (l) lines.push([inv.number, l[0], l[1], l[2], l[3], Number(l[4]), Number(l[5]), Number(m.expected), null, null])
+  }
   if (lines.length === 0) return null
-  const total = round2(items.reduce((s, i) => s + i.over, 0))
+  const total = round2(items.reduce((s, i) => s + i.over, 0) + minimums.reduce((s, m) => s + m.over, 0))
   const cur = terms.currency || 'USD'
   const checked = invoices.map((i) => i.number)
 
@@ -89,13 +108,24 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
       `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`
   })
 
+  const minimumLine = terms.minimum?.line ?? 'Minimum shortfall'
+  for (const m of minimums) {
+    const what = m.basis === 'full'
+      ? `the whole ${money(m.monthly, cur)} minimum was billed, although ${MEASURE_TEXT[m.contract_basis]} came to ${money(m.contract_usage, cur)}`
+      : m.basis
+        ? `the shortfall below the ${money(m.monthly, cur)} monthly minimum was measured on ${MEASURE_TEXT[m.basis]} (${money(m.usage, cur)}) instead of ${MEASURE_TEXT[m.contract_basis]} (${money(m.contract_usage, cur)})`
+        : `the shortfall below the ${money(m.monthly, cur)} monthly minimum does not match the order form`
+    bullets.push(`- ${minimumLine}, ${monthName(m.month)} (${m.invoice}): ${what}. Billed ${money(m.billed, cur)}; under the order form ${money(m.expected, cur)}; difference ${money(m.over, cur)}.`)
+  }
+  const minimumTerm = minimums.length && terms.minimum ? `, and a minimum of ${money(terms.minimum.monthly, cur)} a month in ${MEASURE_TEXT[terms.minimum.basis]}` : ''
+
   const letter = [
     `Subject: Billing correction, ${terms.name}`,
     '',
     `Hello ${terms.vendor} billing team,`,
     '',
-    `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}${contract.mode === 'volume' || items.some((i) => i.mode && i.mode !== contractRule(terms, i.products[0]).mode) ? ` and ${MODE_LONG[contract.mode]}` : ''}. ` +
-      `We re-priced every line of ${list(checked)} against these terms, and ${lines.length.toLocaleString('en-US')} lines were billed under a different rule:`,
+    `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}${contract.mode === 'volume' || items.some((i) => i.mode && i.mode !== contractRule(terms, i.products[0]).mode) ? ` and ${MODE_LONG[contract.mode]}` : ''}${minimumTerm}. ` +
+      `We re-priced every line of ${list(checked)} against these terms, and ${lines.length === 1 ? 'one line was' : `${lines.length.toLocaleString('en-US')} lines were`} billed under a different rule:`,
     '',
     ...bullets,
     '',
@@ -108,7 +138,7 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
 
   return {
     vendor: terms.vendor, customer, contract_name: terms.name, currency: cur, contract_rule: contract,
-    items, total_over: total, letter, lines,
+    items, ...(minimums.length ? { minimum_line: minimumLine, minimums } : {}), total_over: total, letter, lines,
   }
 }
 
