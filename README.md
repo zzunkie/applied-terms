@@ -5,8 +5,9 @@ Checks a usage-based SaaS invoice against the order form, line by line.
 An invoice export lists each usage line's quantity and amount, but not which price tier or
 discount produced the amount. Tier prices depend on how much was used earlier in the month,
 so Applied Terms re-prices every line under the order form and under other ways a billing
-system might count and discount (volume across all regions, per region, or per day; any
-round discount), and keeps the rule that reproduces the billed amount to the cent. Lines
+system might count, price and discount (volume across all regions, per region, or per day;
+each unit at its own tier, or every unit at the tier the total reaches; any round discount),
+and keeps the rule that reproduces the billed amount to the cent. Lines
 that only another rule reproduces are grouped, totalled against the order form price, and
 explained by the first line where the rules part. A correction request letter and a
 read-only link for the vendor are built from the same numbers.
@@ -20,7 +21,8 @@ read-only link for the vendor are built from the same numbers.
   `check_invoice(terms, lines)`, called through the Data API; the signed-out sample and
   "check your own invoice" call it without storing anything. Vendors open a request through
   `shared_request(token)`.
-- **Amazon Bedrock** (Amazon Nova Lite, pinned by an Amplify integration): `POST
+- **Amazon Bedrock** (Amazon Nova 2 Lite through its global inference profile, pinned by an
+  Amplify integration): `POST
   /api/extract-terms` reads the pricing table from an order form PDF with the Converse API
   and a tool schema. The result is checked in code (`shared/terms.mjs`) and shown with the
   sentence each value came from; the user edits and saves it. Each call is logged as the
@@ -40,4 +42,5 @@ npm install
 aws amplifygen3 local run          # Postgres, auth and the Vite dev server
 npm run api                        # /api on 127.0.0.1:8787 (needs AWS credentials with Bedrock access)
 npm run check-sample               # SQL check vs. the planted answer key
+node scripts/check-cases.mjs       # volume pricing and per-product rules on synthetic invoices
 ```

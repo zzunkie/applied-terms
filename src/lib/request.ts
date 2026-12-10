@@ -1,11 +1,14 @@
-import { describeRule, money, pct, SCOPE_LONG, shortDate, type CheckedInvoice, type Scope, type Terms } from './app'
+import { contractRule, describeRule, MODE_LONG, money, pct, SCOPE_LONG, shortDate, type CheckedInvoice, type Mode, type Rule, type Scope, type Terms } from './app'
 
 // A correction request: what the user sends the vendor, frozen when it is created.
-// [invoice, line, date, product, region, qty, billed, order form amount, scope, discount]
-export type RequestLine = [string, number, string, string, string, number, number, number, Scope, number]
+// [invoice, line, date, product, region, qty, billed, order form amount, scope, discount, mode]
+export type RequestLine = [string, number, string, string, string, number, number, number, Scope, number, Mode?]
 export type RequestItem = {
   scope: Scope
+  mode?: Mode
   discount: number
+  /** The order form's rule for these products, when it differs from contract_rule. */
+  contract?: Rule
   products: string[]
   invoices: string[]
   first_date: string
@@ -20,7 +23,7 @@ export type Snapshot = {
   customer: string | null
   contract_name: string
   currency: string
-  contract_rule: { scope: Scope; discount: number }
+  contract_rule: { scope: Scope; mode?: Mode; discount: number }
   items: RequestItem[]
   total_over: number
   letter: string
@@ -31,15 +34,22 @@ const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1
 const round2 = (x: number) => Math.round(x * 100) / 100
 
 export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer: string | null): Snapshot | null {
-  const contract = { scope: terms.tier_scope, discount: Number(terms.discount_pct) }
+  const contract = { scope: terms.tier_scope, mode: terms.tier_mode ?? 'graduated', discount: Number(terms.discount_pct) }
   const byRule = new Map<string, RequestItem>()
-  const lines: RequestLine[] = []
+  let lines: RequestLine[] = []
+  const ruleKey = (r: Rule) => `${r.scope}|${r.mode ?? 'graduated'}|${Number(r.discount)}`
+  const keyOf = (product: string, scope: Scope, mode: Mode, disc: number) => `${ruleKey(contractRule(terms, product))}>${ruleKey({ scope, mode, discount: disc })}`
   for (const inv of invoices) {
-    for (const [line, date, product, region, qty, billed, expected, status, scope, disc] of inv.report.lines) {
+    for (const [line, date, product, region, qty, billed, expected, status, scope, disc, m] of inv.report.lines) {
       if (status !== 'rule' || scope === null || disc === null || expected === null) continue
-      lines.push([inv.number, line, date, product, region, qty, Number(billed), Number(expected), scope, Number(disc)])
-      const key = `${scope}|${Number(disc)}`
-      const item = byRule.get(key) ?? { scope, discount: Number(disc), products: [], invoices: [], first_date: date, last_date: date, lines: 0, billed: 0, expected: 0, over: 0 }
+      const mode = m ?? 'graduated'
+      lines.push([inv.number, line, date, product, region, qty, Number(billed), Number(expected), scope, Number(disc), mode])
+      const key = keyOf(product, scope, mode, Number(disc))
+      const own = contractRule(terms, product)
+      const item = byRule.get(key) ?? {
+        scope, mode, discount: Number(disc), ...(ruleKey(own) !== ruleKey(contract) ? { contract: own } : {}),
+        products: [], invoices: [], first_date: date, last_date: date, lines: 0, billed: 0, expected: 0, over: 0,
+      }
       if (!item.products.includes(product)) item.products.push(product)
       if (!item.invoices.includes(inv.number)) item.invoices.push(inv.number)
       if (date < item.first_date) item.first_date = date
@@ -51,19 +61,25 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
       byRule.set(key, item)
     }
   }
-  if (lines.length === 0) return null
+  // Only rules that billed more than the order form are worth a request.
   const items = [...byRule.values()]
     .map((i) => ({ ...i, billed: round2(i.billed), expected: round2(i.expected), over: round2(i.over) }))
+    .filter((i) => i.over > 0)
     .sort((a, b) => a.first_date.localeCompare(b.first_date))
+  const kept = new Set(items.flatMap((i) => i.products.map((p) => keyOf(p, i.scope, i.mode ?? 'graduated', i.discount))))
+  lines = lines.filter((l) => kept.has(keyOf(l[3], l[8], l[10] ?? 'graduated', l[9])))
+  if (lines.length === 0) return null
   const total = round2(items.reduce((s, i) => s + i.over, 0))
   const cur = terms.currency || 'USD'
   const checked = invoices.map((i) => i.number)
 
   const bullets = items.map((i) => {
-    const what = describeRule(i, contract)
+    const c = contractRule(terms, i.products[0])
+    const what = describeRule(i, c)
     const instead = [
-      i.scope !== contract.scope ? `tier volume was counted ${i.scope === 'per_region' ? 'separately in each region' : i.scope === 'per_day' ? 'from zero every day' : 'across all regions'}` : null,
-      Number(i.discount) !== contract.discount ? `${pct(i.discount)} off list was applied instead of ${pct(contract.discount)}` : null,
+      i.scope !== c.scope ? `tier volume was counted ${i.scope === 'per_region' ? 'separately in each region' : i.scope === 'per_day' ? 'from zero every day' : 'across all regions'}` : null,
+      i.mode && i.mode !== c.mode ? (i.mode === 'volume' ? "every unit was priced at the tier the period's total reached" : 'each unit was priced at the tier it fell in') : null,
+      Number(i.discount) !== c.discount ? `${pct(i.discount)} off list was applied instead of ${pct(c.discount)}` : null,
     ].filter(Boolean).join(', and ')
     return `- ${list(i.products)}, ${shortDate(i.first_date)} to ${shortDate(i.last_date)} (${list(i.invoices)}, ${i.lines.toLocaleString('en-US')} lines): ${instead || what}. ` +
       `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`
@@ -74,7 +90,7 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     '',
     `Hello ${terms.vendor} billing team,`,
     '',
-    `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}. ` +
+    `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}${contract.mode === 'volume' || items.some((i) => i.mode && i.mode !== contractRule(terms, i.products[0]).mode) ? ` and ${MODE_LONG[contract.mode]}` : ''}. ` +
       `We re-priced every line of ${list(checked)} against these terms, and ${lines.length.toLocaleString('en-US')} lines were billed under a different rule:`,
     '',
     ...bullets,

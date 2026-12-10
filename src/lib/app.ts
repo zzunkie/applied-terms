@@ -1,8 +1,11 @@
 import { createClient } from '@aws-amplifygen3/backend-client-js'
-import type { Scope, Terms } from '../../shared/terms.mjs'
+import type { Mode, Scope, Terms } from '../../shared/terms.mjs'
 
-export type { Scope, Terms }
-export { checkTerms, SCOPES } from '../../shared/terms.mjs'
+export type { Mode, Scope, Terms }
+export { checkTerms, MODES, SCOPES } from '../../shared/terms.mjs'
+
+/** How a line was priced: tier count, tier mode and discount. */
+export type Rule = { scope: Scope; mode?: Mode; discount: number }
 
 export const backend = createClient(import.meta.env.AMPLIFY_BACKEND_URL, import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY)
 
@@ -10,14 +13,15 @@ export const backend = createClient(import.meta.env.AMPLIFY_BACKEND_URL, import.
 export type InvoiceLine = { line: number; date: string; product: string; region: string; qty: number; amount: number }
 
 export type Status = 'contract' | 'rule' | 'unexplained' | 'not_rated'
-// [line, date, product, region, qty, billed, contract amount, status, scope, discount]
-export type LineResult = [number, string, string, string, number, number, number | null, Status, Scope | null, number | null]
+// [line, date, product, region, qty, billed, contract amount, status, scope, discount, mode]
+export type LineResult = [number, string, string, string, number, number, number | null, Status, Scope | null, number | null, Mode | null]
 
 export type PricedLine = { line: number; date: string; region: string; qty: number; billed: number }
 export type Finding = {
   product: string
   month: string
   scope: Scope
+  mode: Mode
   discount: number
   lines: number
   first_date: string
@@ -25,12 +29,19 @@ export type Finding = {
   billed: number
   over: number
   consistent_before: number
-  parting_line: PricedLine & { contract_before: number; contract_amount: number; rule_before: number; rule_amount: number } | null
+  parting_line: PricedLine & {
+    contract_before: number; contract_total: number; contract_amount: number
+    rule_before: number; rule_total: number; rule_amount: number
+  } | null
   rival: {
     scope: Scope
+    mode: Mode
     discount: number
     lines: number
-    ruled_out_by: PricedLine & { rule_before: number; rule_amount: number; rival_before: number; rival_amount: number } | null
+    ruled_out_by: PricedLine & {
+      rule_before: number; rule_total: number; rule_amount: number
+      rival_before: number; rival_total: number; rival_amount: number
+    } | null
   } | null
 }
 export type Report = {
@@ -38,7 +49,8 @@ export type Report = {
     lines: number; contract: number; off_contract: number; unexplained: number; not_rated: number
     billed: number; expected: number; over: number; first_date: string | null; last_date: string | null
   }
-  contract_rule: { scope: Scope; discount: number }
+  contract_rule: { scope: Scope; mode: Mode; discount: number }
+  contract_rules: { product: string; scope: Scope; mode: Mode }[]
   findings: Finding[]
   lines: LineResult[]
 }
@@ -60,6 +72,10 @@ const d = (s: string) => new Date(s + 'T00:00:00Z')
 export const shortDate = (s: string) => d(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 export const monthName = (s: string) => d(s).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
 export const longDate = (s: string) => d(s).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+/** "$12.00 above the order form", or below when the vendor billed less. */
+export function versus(over: number, cur = 'USD') {
+  return `${money(Math.abs(over), cur)} ${over < 0 ? 'below' : 'above'} the order form`
+}
 export const pct = (x: number) => `${Number(x).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`
 
 export const SCOPE_TEXT: Record<Scope, string> = {
@@ -73,19 +89,41 @@ export const SCOPE_LONG: Record<Scope, string> = {
   per_day: 'tier volume counted from zero every day',
 }
 
+export const MODE_TEXT: Record<Mode, string> = {
+  graduated: 'each unit at its own tier',
+  volume: 'all units at the tier the total reaches',
+}
+export const MODE_LONG: Record<Mode, string> = {
+  graduated: 'each unit priced at the tier it falls in',
+  volume: "all units priced at the tier the period's total reaches",
+}
+/** What a volume-priced line's tier depends on, under each way of counting. */
+export const TOTAL_TEXT: Record<Scope, string> = {
+  all_regions: "the month's total across all regions",
+  per_region: "the month's total in this region",
+  per_day: "the day's total",
+}
+
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
+/** The order form's rule for one product: its own count and mode, or the order form's. */
+export function contractRule(terms: Terms, product: string): Required<Rule> {
+  const p = terms.products.find((x) => x.name === product)
+  return { scope: p?.tier_scope ?? terms.tier_scope, mode: p?.tier_mode ?? terms.tier_mode ?? 'graduated', discount: Number(terms.discount_pct) }
+}
+
 /** The rule in plain words, compared with the contract's. */
-export function describeRule(f: { scope: Scope; discount: number }, contract: { scope: Scope; discount: number }) {
+export function describeRule(f: Rule, contract: Rule) {
   const parts: string[] = []
   if (f.scope !== contract.scope) parts.push(`tiers counted ${SCOPE_TEXT[f.scope]}`)
+  if (f.mode && contract.mode && f.mode !== contract.mode) parts.push(MODE_TEXT[f.mode])
   if (Number(f.discount) !== Number(contract.discount)) parts.push(`${pct(f.discount)} off list`)
   return parts.join(', ') || 'the contract rule'
 }
 
 export const EMPTY_TERMS: Terms = {
   vendor: '', name: '', currency: 'USD', term_start: null, term_end: null,
-  discount_pct: 0, unit_size: 1000, tier_scope: 'all_regions',
+  discount_pct: 0, unit_size: 1000, tier_scope: 'all_regions', tier_mode: 'graduated',
   products: [{ name: '', tiers: [{ from: 0, to: null, list: 0 }] }],
 }
 

@@ -82,7 +82,7 @@ function SamplePages({ page }: { page: 'sample' | 'contract' | 'request' }) {
       <p className="eyebrow">Sample · fictional companies</p>
       <h1>Order form {terms.order_form}</h1>
       {tabs}
-      <p className="lede">Read from the <a href="./sample/order-form.pdf" target="_blank" rel="noreferrer">order form PDF</a> by Amazon Nova Lite through Amazon Bedrock. In your own workspace you check and correct these values before saving them.</p>
+      <p className="lede">Read from the <a href="./sample/order-form.pdf" target="_blank" rel="noreferrer">order form PDF</a> by Amazon Nova 2 Lite through Amazon Bedrock. In your own workspace you check and correct these values before saving them.</p>
       <TermsTable terms={terms} evidence={evidence} />
     </main>
   )

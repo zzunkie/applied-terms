@@ -1,10 +1,14 @@
 // Checks and tidies pricing terms, whether typed in the app or read from an order form by
 // the /api server, into the shape check_invoice and the contracts table expect:
-// {vendor, name, currency, term_start, term_end, discount_pct, unit_size, tier_scope,
-//  products: [{name, tiers: [{from, to, list}]}]}
+// {vendor, name, currency, term_start, term_end, discount_pct, unit_size, tier_scope, tier_mode,
+//  products: [{name, tier_scope?, tier_mode?, tiers: [{from, to, list}]}]}
+// tier_scope: how volume is counted to find the tier; tier_mode: graduated (each unit at the
+// tier it falls in) or volume (all units at the tier the period's total reaches). A product's
+// own tier_scope / tier_mode overrides the order form's.
 // The database checks the same rules again (public.valid_terms) before saving.
 
 export const SCOPES = ['all_regions', 'per_region', 'per_day']
+export const MODES = ['graduated', 'volume']
 
 const num = (v) => (v === null || v === undefined || v === '' ? NaN : Number(String(v).replace(/[$,\s]/g, '')))
 const text = (v, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
@@ -22,6 +26,7 @@ export function checkTerms(input) {
     discount_pct: num(src.discount_pct ?? 0),
     unit_size: num(src.unit_size ?? 1),
     tier_scope: SCOPES.includes(src.tier_scope) ? src.tier_scope : 'all_regions',
+    tier_mode: MODES.includes(src.tier_mode) ? src.tier_mode : 'graduated',
     products: [],
   }
   if (!terms.vendor) problems.push('Add the vendor name.')
@@ -56,7 +61,12 @@ export function checkTerms(input) {
       if (next && t.to !== null && next.from !== t.to) problems.push(`${label}: tiers leave a gap or overlap at ${t.to.toLocaleString('en-US')}.`)
     })
     if (tiers.length && tiers[0].from !== 0) problems.push(`${label}: the first tier should start at 0.`)
-    terms.products.push({ name, tiers })
+    const product = { name, tiers }
+    if (text(p?.unit, 40)) product.unit = text(p.unit, 40)
+    // Overrides only matter for a tier ladder, and only when they differ from the order form.
+    if (tiers.length > 1 && SCOPES.includes(p?.tier_scope) && p.tier_scope !== terms.tier_scope) product.tier_scope = p.tier_scope
+    if (tiers.length > 1 && MODES.includes(p?.tier_mode) && p.tier_mode !== terms.tier_mode) product.tier_mode = p.tier_mode
+    terms.products.push(product)
   }
   return { terms, problems: [...new Set(problems)] }
 }

@@ -22,9 +22,9 @@ export function RequestView({ snapshot, link }: { snapshot: Snapshot; link?: str
           <thead><tr><th>Lines</th><th>Billed under</th><th className="num">Count</th><th className="num">Billed</th><th className="num">Order form</th><th className="num">Difference</th></tr></thead>
           <tbody>
             {snapshot.items.map((i) => (
-              <tr key={`${i.scope}${i.discount}`}>
+              <tr key={`${i.products.join()}|${i.scope}|${i.mode}|${i.discount}`}>
                 <td>{i.products.join(', ')}, {shortDate(i.first_date)} to {shortDate(i.last_date)}</td>
-                <td>{cap(describeRule(i, snapshot.contract_rule))}</td>
+                <td>{cap(describeRule(i, i.contract ?? snapshot.contract_rule))}</td>
                 <td className="num">{count(i.lines)}</td>
                 <td className="num">{money(i.billed, cur)}</td>
                 <td className="num">{money(i.expected, cur)}</td>

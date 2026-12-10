@@ -22,29 +22,37 @@ const MAX_BYTES = 3 * 1024 * 1024
 const modelId = process.env.BEDROCK_MODEL_ID ?? process.env.AI_MODEL_ID
 const bedrock = new BedrockRuntimeClient({ region: process.env.BEDROCK_REGION ?? process.env.AWS_REGION })
 
+const SCOPE = ['all_regions', 'per_region', 'per_day']
+// Plain-language names for the two ways a tier price can apply; the app calls them graduated and volume.
+const PRICING = { units_within_each_tier: 'graduated', all_units_at_reached_tier: 'volume' }
+
+// Each quote comes before the value read from it, so the model copies the sentence first.
 const TOOL = {
   name: 'record_terms',
   description: 'Record the usage pricing terms found in the order form.',
   inputSchema: { json: {
     type: 'object',
-    required: ['vendor', 'name', 'discount_pct', 'discount_quote', 'unit_size', 'tier_scope', 'tier_scope_quote', 'products'],
+    required: ['vendor', 'name', 'discount_quote', 'discount_pct', 'unit_size', 'tier_scope_quote', 'tier_scope', 'tier_pricing_quote', 'tier_pricing', 'products'],
     properties: {
       vendor: { type: 'string', description: 'The provider (vendor) company name.' },
       name: { type: 'string', description: 'Order form number, or the document title if it has no number.' },
       currency: { type: 'string' },
-      term_start: { type: "string", description: "Start of the subscription term, YYYY-MM-DD." },
-      term_end: { type: "string", description: "End of the subscription term, YYYY-MM-DD." },
+      term_start: { type: 'string', description: 'Start of the subscription term, YYYY-MM-DD.' },
+      term_end: { type: 'string', description: 'End of the subscription term, YYYY-MM-DD.' },
+      discount_quote: { type: 'string', description: 'The sentence that states the discount, copied exactly.' },
       discount_pct: { type: 'number', description: 'Discount off list prices, in percent (20 for 20%). 0 if none.' },
       unit_size: { type: 'number', description: 'How many units each listed price is for (1000 for "per 1,000").' },
-      discount_quote: { type: 'string', description: 'The sentence that states the discount, copied exactly.' },
-      tier_scope: { type: 'string', enum: ['all_regions', 'per_region', 'per_day'],
-        description: 'How volume is counted to find the tier: aggregate monthly usage across all regions, per region, or per day.' },
       tier_scope_quote: { type: 'string', description: 'The sentence that says how tier volume is counted, copied exactly. Empty if the form does not say.' },
+      tier_scope: { type: 'string', enum: SCOPE,
+        description: 'How usage is counted to find the tier, as that sentence says: across all regions for the month, separately in each region for the month, or from zero every day.' },
+      tier_pricing_quote: { type: 'string', description: 'The sentence that says how tier prices apply, copied exactly: whether each unit is charged the price of the tier it falls in (graduated or incremental pricing), or every unit is charged the one price of the tier the total reaches (volume or all-units pricing). It is often next to the sentence about how tier volume is counted. Empty if the form does not say.' },
+      tier_pricing: { type: 'string', enum: Object.keys(PRICING),
+        description: 'As that sentence says. units_within_each_tier: a tier price applies only to the units that fall inside that tier, so one month mixes several prices. all_units_at_reached_tier: the tier the total reaches sets a single price for every unit. units_within_each_tier if the form does not say.' },
       products: { type: 'array', items: {
-        type: 'object', required: ['name', 'tiers', 'quote'],
+        type: 'object', required: ['name', 'quote', 'tiers'],
         properties: {
           name: { type: 'string', description: 'Product name as it appears on invoices.' },
-          quote: { type: 'string', description: 'The price table rows for this product, copied exactly.' },
+          quote: { type: 'string', description: 'The rows of the price table that give this product\'s volume ranges and prices, copied as they appear (for example "Messages 0 to 2,000,000 $4.00 ..."). Not a sentence from the text around the table.' },
           tiers: { type: 'array', items: {
             type: 'object', required: ['from', 'list'],
             properties: {
@@ -52,6 +60,8 @@ const TOOL = {
               to: { type: ['number', 'null'], description: 'Units used this month where the tier ends (10000000 for "... to 10,000,000"). Every tier except the last has one; null only for the last, open-ended tier.' },
               list: { type: 'number', description: 'List price per unit_size units, before the discount.' },
             } } },
+          tier_scope: { type: 'string', enum: SCOPE, description: 'Only if the form counts this product differently from the rest.' },
+          tier_pricing: { type: 'string', enum: Object.keys(PRICING), description: 'Only if the form prices this product differently from the rest.' },
         } } },
     },
   } },
@@ -105,18 +115,25 @@ async function extractTerms(req, res) {
   try {
     out = await bedrock.send(new ConverseCommand(request))
   } catch (e) {
-    // The model occasionally writes a malformed tool call; one more try usually succeeds.
+    // The model occasionally writes a malformed tool call. Greedy decoding would repeat it,
+    // so the second try samples.
     if (e.name !== 'ModelErrorException') throw e
-    out = await bedrock.send(new ConverseCommand(request))
+    const { additionalModelRequestFields: _greedy, ...rest } = request
+    out = await bedrock.send(new ConverseCommand({ ...rest, inferenceConfig: { maxTokens: 3000, temperature: 0.3 } }))
   }
   const call = out.output?.message?.content?.find((c) => c.toolUse)?.toolUse
   if (!call) return send(res, 502, { error: "The order form couldn't be read. Enter the terms by hand." })
   const input = call.input ?? {}
-  const { terms, problems } = checkTerms(input)
+  const { terms, problems } = checkTerms({
+    ...input,
+    tier_mode: PRICING[input.tier_pricing],
+    products: Array.isArray(input.products) ? input.products.map((p) => ({ ...p, tier_mode: PRICING[p?.tier_pricing] })) : input.products,
+  })
   const quote = (field, q) => (typeof q === 'string' && q.trim() ? [{ field, quote: q.trim().slice(0, 600) }] : [])
   const evidence = [
     ...quote('Discount', input.discount_quote),
     ...quote('Tier volume', input.tier_scope_quote),
+    ...quote('Tier pricing', input.tier_pricing_quote),
     ...(Array.isArray(input.products) ? input.products.slice(0, 50).flatMap((p) => quote(String(p?.name ?? '').slice(0, 200), p?.quote)) : []),
   ]
   send(res, 200, { terms, problems, evidence, usage: out.usage })

@@ -8,6 +8,7 @@
   "discount_pct": 20,
   "unit_size": 1000,
   "tier_scope": "all_regions",
+  "tier_mode": "graduated",
   "renewal_cap_pct": 5,
   "products": [
     {

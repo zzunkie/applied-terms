@@ -134,7 +134,9 @@ button.button:disabled { opacity: 0.6; cursor: default; }
 .tiers th:nth-child(4) { width: 5rem; }
 .tiers th, .tiers td { border: none; padding: 0.2rem 0.75rem 0.2rem 0; }
 .tiers input { width: 100%; max-width: 12rem; }
-.editor > .link, .product > .link { justify-self: start; }
+.editor > .link { justify-self: start; }
+.product > .link { display: block; }
+.editor .product-rule { margin-top: 0.75rem; }
 .problems { color: var(--error); margin: 0; padding-left: 1.1rem; }
 
 .drop { display: block; border: 1px dashed var(--muted); border-radius: 8px; padding: 1rem 1.25rem; cursor: pointer; margin: 1rem 0 0.75rem; max-width: 52rem; }
@@ -165,4 +167,7 @@ button.button:disabled { opacity: 0.6; cursor: default; }
   .strip-grid { gap: 1px; }
   .facts { grid-template-columns: 1fr; gap: 0.1rem; }
   .facts dd { margin-bottom: 0.6rem; }
+  .tiers th:nth-child(4) { width: 3.75rem; }
+  .tiers th, .tiers td { padding-right: 0.4rem; }
+  .tiers input { padding-inline: 0.35rem; }
 }

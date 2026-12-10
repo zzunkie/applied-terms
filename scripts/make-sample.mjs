@@ -39,6 +39,7 @@ export const terms = {
   discount_pct: 20,
   unit_size: 1000,
   tier_scope: 'all_regions', // tiers count aggregate monthly usage across all regions
+  tier_mode: 'graduated', // each tier's price applies to the units within that tier
   renewal_cap_pct: 5,
   products: [
     { name: 'Messages', unit: 'messages', tiers: [
@@ -163,7 +164,7 @@ writeFileSync(join(out, 'order-form.html'), `<!doctype html>
 <p>Prices are per 1,000 units. Customer receives a <b>20% discount</b> off the list prices below on all usage during the Subscription Term.</p>
 <table><tr><th>Product</th><th>Monthly volume (units)</th><th>List price per 1,000</th><th>Customer price per 1,000</th></tr>${tierRows}
 </table>
-<p>Message volume tiers are calculated on aggregate monthly usage across all regions and are reset on the first day of each calendar month. Verify and Lookup are priced at a single rate.</p>
+<p>Message volume tiers are calculated on aggregate monthly usage across all regions and are reset on the first day of each calendar month. Each tier's price applies only to the units within that tier. Verify and Lookup are priced at a single rate.</p>
 <h2>3. Renewal</h2>
 <p>Upon renewal, increases to the customer prices above shall not exceed 5% over the prices in effect during the prior term.</p>
 <h2>4. Invoices and Disputes</h2>
