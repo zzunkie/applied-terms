@@ -1,0 +1,70 @@
+// Runs check_invoice on the three sample invoices through the local Data API (signed out,
+// as the demo does) and compares each line's rule with scripts/answer-key.json, written by
+// make-sample.mjs, which rates the invoices with its own code.
+//
+// Run with the local stack up: node scripts/check-sample.mjs [http://localhost:3001]
+
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createClient } from '@aws-amplifygen3/backend-client-js'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const backend = createClient(process.argv[2] ?? 'http://localhost:3001', 'hpk_v1.local')
+
+function parseCsv(text) {
+  const rows = []
+  let row = [], field = '', quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++ }
+      else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') { row.push(field); field = '' }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      row.push(field); field = ''
+      if (row.length > 1 || row[0] !== '') rows.push(row)
+      row = []
+    } else field += c
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row) }
+  return rows
+}
+
+const terms = JSON.parse(readFileSync(join(root, 'public/sample/terms.json'), 'utf8'))
+const key = JSON.parse(readFileSync(join(root, 'scripts/answer-key.json'), 'utf8'))
+let bad = 0
+for (const m of ['01', '02', '03']) {
+  const [head, ...rows] = parseCsv(readFileSync(join(root, `public/sample/invoice-2026-${m}.csv`), 'utf8'))
+  const col = (n) => head.indexOf(n)
+  const lines = rows.map((r) => ({
+    line: Number(r[col('Line')]), date: r[col('Usage Date')], product: r[col('Product')],
+    region: r[col('Region')], qty: Number(r[col('Quantity')]), amount: Number(r[col('Amount')]),
+  }))
+  const t0 = Date.now()
+  const { data, error } = await backend.rpc('check_invoice', { p_terms: terms, p_lines: lines })
+  if (error) { console.error(m, error); process.exit(1) }
+  const ms = Date.now() - t0
+  const invoice = `KR-INV-2026-${m}-0147`
+  const want = new Map(key.filter((k) => k.invoice === invoice).map((k) => [k.line, k]))
+  let mism = 0, expMism = 0
+  for (const [line, , , , , , expected, status, scope, disc] of data.lines) {
+    const k = want.get(line)
+    if (Math.abs(Number(expected) - k.expected) > 0.001) expMism++
+    const onContract = k.scope === terms.tier_scope && k.discount === terms.discount_pct
+    // A line billed by the vendor's rule can also fit the contract (early-month lines in
+    // tier 1), so only a line billed differently from the contract must carry that rule.
+    const differs = Math.abs(k.amount - k.expected) > 0.001
+    const ok = status === 'contract' ? !differs || onContract
+      : status === 'rule' ? scope === k.scope && Number(disc) === k.discount
+      : false
+    if (!ok) { mism++; if (mism <= 5) console.log('  mismatch', { line, status, scope, disc, want: k }) }
+  }
+  console.log(m, `${ms}ms`, JSON.stringify(data.summary), `rule mismatches ${mism}, expected-amount mismatches ${expMism}`)
+  for (const f of data.findings) console.log('  finding', JSON.stringify(f))
+  bad += mism + expMism
+}
+process.exit(bad ? 1 : 0)

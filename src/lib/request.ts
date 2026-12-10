@@ -1,0 +1,106 @@
+import { describeRule, money, pct, SCOPE_LONG, shortDate, type CheckedInvoice, type Scope, type Terms } from './app'
+
+// A correction request: what the user sends the vendor, frozen when it is created.
+// [invoice, line, date, product, region, qty, billed, order form amount, scope, discount]
+export type RequestLine = [string, number, string, string, string, number, number, number, Scope, number]
+export type RequestItem = {
+  scope: Scope
+  discount: number
+  products: string[]
+  invoices: string[]
+  first_date: string
+  last_date: string
+  lines: number
+  billed: number
+  expected: number
+  over: number
+}
+export type Snapshot = {
+  vendor: string
+  customer: string | null
+  contract_name: string
+  currency: string
+  contract_rule: { scope: Scope; discount: number }
+  items: RequestItem[]
+  total_over: number
+  letter: string
+  lines: RequestLine[]
+}
+
+const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
+const round2 = (x: number) => Math.round(x * 100) / 100
+
+export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer: string | null): Snapshot | null {
+  const contract = { scope: terms.tier_scope, discount: Number(terms.discount_pct) }
+  const byRule = new Map<string, RequestItem>()
+  const lines: RequestLine[] = []
+  for (const inv of invoices) {
+    for (const [line, date, product, region, qty, billed, expected, status, scope, disc] of inv.report.lines) {
+      if (status !== 'rule' || scope === null || disc === null || expected === null) continue
+      lines.push([inv.number, line, date, product, region, qty, Number(billed), Number(expected), scope, Number(disc)])
+      const key = `${scope}|${Number(disc)}`
+      const item = byRule.get(key) ?? { scope, discount: Number(disc), products: [], invoices: [], first_date: date, last_date: date, lines: 0, billed: 0, expected: 0, over: 0 }
+      if (!item.products.includes(product)) item.products.push(product)
+      if (!item.invoices.includes(inv.number)) item.invoices.push(inv.number)
+      if (date < item.first_date) item.first_date = date
+      if (date > item.last_date) item.last_date = date
+      item.lines++
+      item.billed += Number(billed)
+      item.expected += Number(expected)
+      item.over += Number(billed) - Number(expected)
+      byRule.set(key, item)
+    }
+  }
+  if (lines.length === 0) return null
+  const items = [...byRule.values()]
+    .map((i) => ({ ...i, billed: round2(i.billed), expected: round2(i.expected), over: round2(i.over) }))
+    .sort((a, b) => a.first_date.localeCompare(b.first_date))
+  const total = round2(items.reduce((s, i) => s + i.over, 0))
+  const cur = terms.currency || 'USD'
+  const checked = invoices.map((i) => i.number)
+
+  const bullets = items.map((i) => {
+    const what = describeRule(i, contract)
+    const instead = [
+      i.scope !== contract.scope ? `tier volume was counted ${i.scope === 'per_region' ? 'separately in each region' : i.scope === 'per_day' ? 'from zero every day' : 'across all regions'}` : null,
+      Number(i.discount) !== contract.discount ? `${pct(i.discount)} off list was applied instead of ${pct(contract.discount)}` : null,
+    ].filter(Boolean).join(', and ')
+    return `- ${list(i.products)}, ${shortDate(i.first_date)} to ${shortDate(i.last_date)} (${list(i.invoices)}, ${i.lines.toLocaleString('en-US')} lines): ${instead || what}. ` +
+      `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`
+  })
+
+  const letter = [
+    `Subject: Billing correction, ${terms.name}`,
+    '',
+    `Hello ${terms.vendor} billing team,`,
+    '',
+    `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}. ` +
+      `We re-priced every line of ${list(checked)} against these terms, and ${lines.length.toLocaleString('en-US')} lines were billed under a different rule:`,
+    '',
+    ...bullets,
+    '',
+    `The total difference is ${money(total, cur)}. Each affected line, with the amount billed and the amount under the order form, is listed at the link below.`,
+    '',
+    `Please confirm, and issue a credit or corrected invoices for ${money(total, cur)}. Please also let us know when future invoices will be rated under the order form.`,
+    '',
+    customer ? `Thank you,\n${customer}` : 'Thank you,',
+  ].join('\n')
+
+  return {
+    vendor: terms.vendor, customer, contract_name: terms.name, currency: cur, contract_rule: contract,
+    items, total_over: total, letter, lines,
+  }
+}
+
+export function downloadCsv(snapshot: Snapshot) {
+  const head = ['Invoice', 'Line', 'Usage Date', 'Product', 'Region', 'Quantity', 'Billed', 'Order Form Amount', 'Difference']
+  const rows = snapshot.lines.map(([inv, line, date, product, region, qty, billed, expected]) =>
+    [inv, line, date, product, region, qty, billed.toFixed(2), expected.toFixed(2), (billed - expected).toFixed(2)])
+  const esc = (v: unknown) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v))
+  const blob = new Blob([[head, ...rows].map((r) => r.map(esc).join(',')).join('\n') + '\n'], { type: 'text/csv' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${snapshot.contract_name.replace(/[^\w.-]+/g, '-')}-affected-lines.csv`
+  a.click()
+  URL.revokeObjectURL(a.href)
+}

@@ -1,0 +1,198 @@
+import { createClient } from '@aws-amplifygen3/backend-client-js'
+import type { Scope, Terms } from '../../shared/terms.mjs'
+
+export type { Scope, Terms }
+export { checkTerms, SCOPES } from '../../shared/terms.mjs'
+
+export const backend = createClient(import.meta.env.AMPLIFY_BACKEND_URL, import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY)
+
+// One invoice line as check_invoice reads it.
+export type InvoiceLine = { line: number; date: string; product: string; region: string; qty: number; amount: number }
+
+export type Status = 'contract' | 'rule' | 'unexplained' | 'not_rated'
+// [line, date, product, region, qty, billed, contract amount, status, scope, discount]
+export type LineResult = [number, string, string, string, number, number, number | null, Status, Scope | null, number | null]
+
+export type PricedLine = { line: number; date: string; region: string; qty: number; billed: number }
+export type Finding = {
+  product: string
+  month: string
+  scope: Scope
+  discount: number
+  lines: number
+  first_date: string
+  last_date: string
+  billed: number
+  over: number
+  consistent_before: number
+  parting_line: PricedLine & { contract_before: number; contract_amount: number; rule_before: number; rule_amount: number } | null
+  rival: {
+    scope: Scope
+    discount: number
+    lines: number
+    ruled_out_by: PricedLine & { rule_before: number; rule_amount: number; rival_before: number; rival_amount: number } | null
+  } | null
+}
+export type Report = {
+  summary: {
+    lines: number; contract: number; off_contract: number; unexplained: number; not_rated: number
+    billed: number; expected: number; over: number; first_date: string | null; last_date: string | null
+  }
+  contract_rule: { scope: Scope; discount: number }
+  findings: Finding[]
+  lines: LineResult[]
+}
+export type CheckedInvoice = { number: string; fileName: string; report: Report }
+
+export async function checkInvoice(terms: Terms, lines: InvoiceLine[]): Promise<Report> {
+  const { data, error } = await backend.rpc('check_invoice', { p_terms: terms, p_lines: lines })
+  if (error) throw new Error(error.message)
+  return data as Report
+}
+
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+export function money(x: number, currency = 'USD') {
+  if (currency === 'USD') return usd.format(x)
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(x)
+}
+export const count = (x: number) => x.toLocaleString('en-US')
+const d = (s: string) => new Date(s + 'T00:00:00Z')
+export const shortDate = (s: string) => d(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+export const monthName = (s: string) => d(s).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
+export const longDate = (s: string) => d(s).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+export const pct = (x: number) => `${Number(x).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`
+
+export const SCOPE_TEXT: Record<Scope, string> = {
+  all_regions: 'across all regions',
+  per_region: 'per region',
+  per_day: 'per day',
+}
+export const SCOPE_LONG: Record<Scope, string> = {
+  all_regions: 'tier volume counted across all regions for the month',
+  per_region: 'tier volume counted separately in each region',
+  per_day: 'tier volume counted from zero every day',
+}
+
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** The rule in plain words, compared with the contract's. */
+export function describeRule(f: { scope: Scope; discount: number }, contract: { scope: Scope; discount: number }) {
+  const parts: string[] = []
+  if (f.scope !== contract.scope) parts.push(`tiers counted ${SCOPE_TEXT[f.scope]}`)
+  if (Number(f.discount) !== Number(contract.discount)) parts.push(`${pct(f.discount)} off list`)
+  return parts.join(', ') || 'the contract rule'
+}
+
+export const EMPTY_TERMS: Terms = {
+  vendor: '', name: '', currency: 'USD', term_start: null, term_end: null,
+  discount_pct: 0, unit_size: 1000, tier_scope: 'all_regions',
+  products: [{ name: '', tiers: [{ from: 0, to: null, list: 0 }] }],
+}
+
+// ---- CSV -------------------------------------------------------------------------------
+
+// RFC 4180 fields: quotes, doubled quotes, commas and newlines inside quotes.
+export function parseCsv(text: string): string[][] {
+  const out: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++ }
+      else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') { row.push(field); field = '' }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      row.push(field); field = ''
+      if (row.some((f) => f !== '')) out.push(row)
+      row = []
+    } else field += c
+  }
+  row.push(field)
+  if (row.some((f) => f !== '')) out.push(row)
+  return out
+}
+
+export type Field = 'date' | 'product' | 'region' | 'qty' | 'amount' | 'line' | 'invoice'
+export const FIELDS: { field: Field; label: string; required: boolean; names: string[] }[] = [
+  { field: 'date', label: 'Usage date', required: true, names: ['usage date', 'usage_date', 'date', 'day', 'usage start', 'period start', 'start date'] },
+  { field: 'product', label: 'Product', required: true, names: ['product', 'product name', 'service', 'sku', 'item', 'meter'] },
+  { field: 'qty', label: 'Quantity', required: true, names: ['quantity', 'qty', 'usage quantity', 'usage', 'units', 'volume'] },
+  { field: 'amount', label: 'Amount', required: true, names: ['amount', 'line amount', 'extended amount', 'cost', 'charge', 'total', 'line total'] },
+  { field: 'region', label: 'Region', required: false, names: ['region', 'location', 'zone', 'country'] },
+  { field: 'line', label: 'Line number', required: false, names: ['line', 'line number', 'line no', 'line #', '#'] },
+  { field: 'invoice', label: 'Invoice number', required: false, names: ['invoice number', 'invoice no', 'invoice', 'invoice id', 'invoice #'] },
+]
+
+export function guessColumns(header: string[]): Partial<Record<Field, number>> {
+  const norm = header.map((h) => h.trim().toLowerCase())
+  const out: Partial<Record<Field, number>> = {}
+  for (const f of FIELDS) {
+    for (const name of f.names) {
+      const i = norm.indexOf(name)
+      if (i >= 0 && !Object.values(out).includes(i)) { out[f.field] = i; break }
+    }
+  }
+  return out
+}
+
+const number = (s: string) => Number(String(s).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1'))
+function isoDate(s: string): string | null {
+  const t = s.trim()
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+  if (m) return `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`
+  return null
+}
+
+export type ReadInvoice = { lines: InvoiceLine[]; invoiceNumber: string | null; skipped: number; products: string[] }
+
+export function readInvoice(rows: string[][], cols: Partial<Record<Field, number>>): ReadInvoice {
+  const lines: InvoiceLine[] = []
+  let skipped = 0
+  let invoiceNumber: string | null = null
+  rows.slice(1).forEach((r, i) => {
+    const date = isoDate(r[cols.date!] ?? '')
+    const qty = number(r[cols.qty!] ?? '')
+    const amount = number(r[cols.amount!] ?? '')
+    const product = (r[cols.product!] ?? '').trim()
+    if (!date || !product || !Number.isFinite(qty) || !Number.isFinite(amount)) { skipped++; return }
+    const lineNo = cols.line !== undefined ? Number(r[cols.line]) : NaN
+    lines.push({ line: Number.isInteger(lineNo) ? lineNo : i + 1, date, product, region: cols.region !== undefined ? (r[cols.region] ?? '').trim() : '', qty, amount })
+    if (!invoiceNumber && cols.invoice !== undefined) invoiceNumber = (r[cols.invoice] ?? '').trim() || null
+  })
+  return { lines, invoiceNumber, skipped, products: [...new Set(lines.map((l) => l.product))] }
+}
+
+// ---- Sample ----------------------------------------------------------------------------
+
+export const SAMPLE_INVOICES = ['invoice-2026-01.csv', 'invoice-2026-02.csv', 'invoice-2026-03.csv']
+
+export type Sample = { terms: Terms & { customer: string; order_form: string }; invoices: CheckedInvoice[] }
+
+export async function loadSample(): Promise<Sample> {
+  const terms = await fetch('./sample/terms.json').then((r) => r.json())
+  const invoices = await Promise.all(SAMPLE_INVOICES.map(async (fileName) => {
+    const rows = parseCsv(await fetch(`./sample/${fileName}`).then((r) => r.text()))
+    const read = readInvoice(rows, guessColumns(rows[0]))
+    const report = await checkInvoice(terms, read.lines)
+    return { number: read.invoiceNumber ?? fileName, fileName, report }
+  }))
+  return { terms: { ...terms, name: terms.order_form }, invoices }
+}
+
+export function totals(invoices: CheckedInvoice[]) {
+  return invoices.reduce((t, i) => ({
+    lines: t.lines + i.report.summary.lines,
+    off: t.off + i.report.summary.off_contract,
+    unexplained: t.unexplained + i.report.summary.unexplained,
+    billed: t.billed + Number(i.report.summary.billed),
+    expected: t.expected + Number(i.report.summary.expected),
+    over: t.over + Number(i.report.summary.over),
+  }), { lines: 0, off: 0, unexplained: 0, billed: 0, expected: 0, over: 0 })
+}

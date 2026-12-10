@@ -1,0 +1,57 @@
+{
+  "vendor": "Kestrel Relay, Inc.",
+  "customer": "Fernhill Logistics LLC",
+  "order_form": "KR-OF-2026-0147",
+  "term_start": "2026-01-01",
+  "term_end": "2026-12-31",
+  "currency": "USD",
+  "discount_pct": 20,
+  "unit_size": 1000,
+  "tier_scope": "all_regions",
+  "renewal_cap_pct": 5,
+  "products": [
+    {
+      "name": "Messages",
+      "unit": "messages",
+      "tiers": [
+        {
+          "from": 0,
+          "to": 2000000,
+          "list": 4
+        },
+        {
+          "from": 2000000,
+          "to": 10000000,
+          "list": 3.2
+        },
+        {
+          "from": 10000000,
+          "to": null,
+          "list": 2.4
+        }
+      ]
+    },
+    {
+      "name": "Verify",
+      "unit": "verifications",
+      "tiers": [
+        {
+          "from": 0,
+          "to": null,
+          "list": 30
+        }
+      ]
+    },
+    {
+      "name": "Lookup",
+      "unit": "lookups",
+      "tiers": [
+        {
+          "from": 0,
+          "to": null,
+          "list": 5
+        }
+      ]
+    }
+  ]
+}
