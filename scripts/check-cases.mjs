@@ -43,6 +43,33 @@ function usage(month) {
   return lines
 }
 
+/** The same month as one line per product and region, as many invoices show it. */
+function monthly(month) {
+  const sums = new Map()
+  for (const l of usage(month)) {
+    const k = `${l.product}|${l.region}`
+    sums.set(k, { ...l, date: `2026-0${month}-01`, qty: (sums.get(k)?.qty ?? 0) + l.qty })
+  }
+  return [...sums.values()].map((l, i) => ({ ...l, line: i + 1 }))
+}
+
+/** One line per product and tier, the way an invoice that itemises tiers lists them. */
+function perTier(month, terms) {
+  const totals = new Map()
+  for (const l of usage(month)) totals.set(l.product, (totals.get(l.product) ?? 0) + l.qty)
+  const lines = []
+  for (const p of terms.products) {
+    let left = totals.get(p.name)
+    for (const t of p.tiers) {
+      const qty = Math.min(left, (t.to ?? Infinity) - t.from)
+      if (qty <= 0) break
+      lines.push({ line: lines.length + 1, date: `2026-0${month}-01`, product: p.name, region: '', qty })
+      left -= qty
+    }
+  }
+  return lines
+}
+
 const key = (scope, l) => `${l.product}|${l.date.slice(0, 7)}|${scope === 'per_region' ? l.region : ''}|${scope === 'per_day' ? l.date : ''}`
 function graduated(tiers, before, qty) {
   let total = 0
@@ -101,11 +128,23 @@ const cases = [
     terms: baseTerms,
     billed: (l) => (l.product === 'Verify' ? { scope: 'all_regions', mode: 'volume', discount: 15 } : { scope: 'all_regions', mode: 'graduated', discount: 20 }),
   },
+  {
+    name: 'monthly lines per region: contract across regions, vendor counts per region',
+    terms: baseTerms,
+    lines: () => monthly(2),
+    billed: () => ({ scope: 'per_region', mode: 'graduated', discount: 20 }),
+  },
+  {
+    name: 'one line per tier: contract graduated, vendor bills volume',
+    terms: baseTerms,
+    lines: () => perTier(2, baseTerms),
+    billed: () => ({ scope: 'all_regions', mode: 'volume', discount: 20 }),
+  },
 ]
 
 let failed = 0
 for (const c of cases) {
-  const lines = usage(2)
+  const lines = c.lines?.() ?? usage(2)
   const billed = rate(c.terms, lines, c.billed)
   const contract = rate(c.terms, lines, (l) => contractRule(c.terms, l.product))
   const { data, error } = await backend.rpc('check_invoice', {

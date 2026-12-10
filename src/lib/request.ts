@@ -1,4 +1,4 @@
-import { contractRule, describeRule, MODE_LONG, money, pct, SCOPE_LONG, shortDate, type CheckedInvoice, type Mode, type Rule, type Scope, type Terms } from './app'
+import { asPriceChange, contractRule, describeRule, MODE_LONG, money, pct, priceChangeText, SCOPE_LONG, shortDate, type CheckedInvoice, type Mode, type Rule, type Scope, type Terms } from './app'
 
 // A correction request: what the user sends the vendor, frozen when it is created.
 // [invoice, line, date, product, region, qty, billed, order form amount, scope, discount, mode]
@@ -30,6 +30,10 @@ export type Snapshot = {
   lines: RequestLine[]
 }
 
+const priceNote = (disc: number, contractDisc: number) => {
+  const change = asPriceChange(disc, contractDisc)
+  return change === null ? '' : ` (the same amounts as ${priceChangeText(change, contractDisc)})`
+}
 const list = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 const round2 = (x: number) => Math.round(x * 100) / 100
 
@@ -79,7 +83,7 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     const instead = [
       i.scope !== c.scope ? `tier volume was counted ${i.scope === 'per_region' ? 'separately in each region' : i.scope === 'per_day' ? 'from zero every day' : 'across all regions'}` : null,
       i.mode && i.mode !== c.mode ? (i.mode === 'volume' ? "every unit was priced at the tier the period's total reached" : 'each unit was priced at the tier it fell in') : null,
-      Number(i.discount) !== c.discount ? `${pct(i.discount)} off list was applied instead of ${pct(c.discount)}` : null,
+      Number(i.discount) !== c.discount ? `${pct(i.discount)} off list was applied instead of ${pct(c.discount)}${priceNote(Number(i.discount), c.discount)}` : null,
     ].filter(Boolean).join(', and ')
     return `- ${list(i.products)}, ${shortDate(i.first_date)} to ${shortDate(i.last_date)} (${list(i.invoices)}, ${i.lines.toLocaleString('en-US')} lines): ${instead || what}. ` +
       `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`

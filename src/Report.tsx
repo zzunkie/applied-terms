@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
-  cap, contractRule, count, describeRule, MODE_LONG, versus, monthName, money, pct, SCOPE_LONG, SCOPE_TEXT, shortDate, TOTAL_TEXT, totals,
+  asPriceChange, cap, contractRule, count, describeRule, MODE_LONG, versus, monthName, money, pct, priceChangeText, SCOPE_LONG, SCOPE_TEXT, shortDate, TOTAL_TEXT, totals,
   type CheckedInvoice, type Finding, type LineResult, type Mode, type Rule, type Scope, type Terms,
 } from './lib/app'
 
@@ -72,6 +72,7 @@ function FindingView({ f, contract, cur, unit, color }: { f: Finding; contract: 
   const discDiffers = rule.discount !== contract.discount
   const p = f.parting_line
   const r = f.rival
+  const change = discDiffers ? asPriceChange(rule.discount, contract.discount) : null
   const how = (x: Required<Rule>, withMode: boolean) => [SCOPE_LONG[x.scope], withMode && MODE_LONG[x.mode]].filter(Boolean).join(' and ')
   return (
     <article className="finding" style={{ borderColor: color }}>
@@ -82,6 +83,7 @@ function FindingView({ f, contract, cur, unit, color }: { f: Finding; contract: 
       <p>
         The order form gives {pct(contract.discount)} off list, with {how(contract, modeDiffers || contract.mode === 'volume')}.
         {' '}These lines reproduce to the cent only with {[scopeDiffers && SCOPE_LONG[rule.scope], modeDiffers && MODE_LONG[rule.mode], discDiffers && `${pct(rule.discount)} off list`].filter(Boolean).join(', and ')}.
+        {change !== null && <> The same amounts come from {priceChangeText(change, contract.discount)}, which is how a list price increase would show.</>}
       </p>
       {p && (
         <p>

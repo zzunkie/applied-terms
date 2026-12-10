@@ -121,6 +121,23 @@ export function describeRule(f: Rule, contract: Rule) {
   return parts.join(', ') || 'the contract rule'
 }
 
+/**
+ * A discount difference read as a list price change: how far above (or below) the order form's
+ * list prices the billed amounts are at the order form's discount. Only round figures, since
+ * a price increase is announced as one.
+ */
+export function asPriceChange(disc: number, contractDisc: number): number | null {
+  if (contractDisc >= 100) return null
+  const change = ((100 - disc) / (100 - contractDisc) - 1) * 100
+  const round = Math.round(change * 10) / 10
+  return round !== 0 && Math.abs(change - round) < 1e-9 ? round : null
+}
+
+/** "list prices 10% above the order form's, at 20% off" */
+export function priceChangeText(change: number, contractDisc: number) {
+  return `list prices ${pct(Math.abs(change))} ${change > 0 ? 'above' : 'below'} the order form's, at ${pct(contractDisc)} off`
+}
+
 export const EMPTY_TERMS: Terms = {
   vendor: '', name: '', currency: 'USD', term_start: null, term_end: null,
   discount_pct: 0, unit_size: 1000, tier_scope: 'all_regions', tier_mode: 'graduated',
