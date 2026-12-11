@@ -135,7 +135,7 @@ function MinimumView({ m, terms, cur, hasFindings }: { m: MinimumCheck; terms: T
 
 /** Product × day, colored by the rule each day's lines were billed under. */
 function Strip({ terms, invoices, legend }: Props & { legend: Legend }) {
-  const { days, cells, products } = useMemo(() => {
+  const { days, cells, products, measures } = useMemo(() => {
     const cells = new Map<string, string>() // product|date -> color
     const dates = new Set<string>()
     for (const inv of invoices) for (const [, date, product, , , , , status, scope, disc, mode] of inv.report.lines) {
@@ -143,6 +143,7 @@ function Strip({ terms, invoices, legend }: Props & { legend: Legend }) {
       const k = `${product}|${date}`
       if (status === 'unexplained') cells.set(k, 'var(--error)')
       else if (status === 'rule' && cells.get(k) !== 'var(--error)') cells.set(k, legend.get(ruleKey(scope, mode, disc))?.color ?? 'var(--rule-4)')
+      else if (status === 'minimum') cells.set(k, MINIMUM_COLOR)
       else if (!cells.has(k)) cells.set(k, '')
     }
     const sorted = [...dates].sort()
@@ -150,8 +151,10 @@ function Strip({ terms, invoices, legend }: Props & { legend: Legend }) {
     if (sorted.length) {
       for (let d = new Date(sorted[0] + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= sorted[sorted.length - 1]; d.setUTCDate(d.getUTCDate() + 1)) days.push(d.toISOString().slice(0, 10))
     }
-    const products = terms.products.map((p) => p.name).filter((n) => [...cells.keys()].some((k) => k.startsWith(n + '|')))
-    return { days, cells, products }
+    // The minimum shortfall line gets its own row, filled only on the days it was billed.
+    const products = [...terms.products.map((p) => p.name), terms.minimum?.line].filter((n): n is string => !!n && [...cells.keys()].some((k) => k.startsWith(n + '|')))
+    const measures = [...new Set(invoices.flatMap((inv) => offMinimums(inv).map((m) => m.basis)))]
+    return { days, cells, products, measures }
   }, [terms, invoices, legend])
   if (days.length === 0 || days.length > 400) return null
   return (
@@ -159,7 +162,7 @@ function Strip({ terms, invoices, legend }: Props & { legend: Legend }) {
       <div className="strip-grid" style={{ gridTemplateColumns: `minmax(4.5rem, max-content) repeat(${days.length}, minmax(2px, 1fr))` }}>
         {products.map((p) => (
           <Fragment key={p}>
-            <span className="strip-label">{p}</span>
+            <span className="strip-label">{p === terms.minimum?.line ? 'Minimum' : p}</span>
             {days.map((d) => {
               const c = cells.get(`${p}|${d}`)
               return <span key={d} className={c === undefined ? 'cell none' : 'cell'} style={c ? { background: c } : undefined} title={`${p}, ${shortDate(d)}`} />
@@ -172,6 +175,7 @@ function Strip({ terms, invoices, legend }: Props & { legend: Legend }) {
       <figcaption className="legend">
         <span><i className="swatch" /> Order form rule ({pct(terms.discount_pct)} off)</span>
         {[...legend.entries()].map(([k, { color, label }]) => <span key={k}><i className="swatch" style={{ background: color }} /> {label}</span>)}
+        {measures.map((b) => <span key={b ?? 'none'}><i className="swatch" style={{ background: MINIMUM_COLOR }} /> {b ? cap(MEASURE_LABEL[b]) : 'Minimum shortfall not reproduced'}</span>)}
         {[...cells.values()].includes('var(--error)') && <span><i className="swatch" style={{ background: 'var(--error)' }} /> No rule reproduces it</span>}
       </figcaption>
     </figure>

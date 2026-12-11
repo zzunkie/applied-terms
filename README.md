@@ -31,8 +31,10 @@ read-only link for the vendor are built from the same numbers.
 ## Sample data
 
 `scripts/make-sample.mjs` writes a fictional vendor's order form and three monthly invoices
-(2,160 lines) to `public/sample/`, with two billing mistakes planted: in February, message
-tiers counted per region; from March 14, 12% off instead of 20%. It also writes
+(2,161 lines) to `public/sample/`, with three billing mistakes planted: in January, the
+minimum shortfall measured on usage after the discount while the order form counts usage at
+list prices; in February, message tiers counted per region; from March 14, 12% off instead
+of 20%. It also writes
 `scripts/answer-key.json`, and `scripts/check-sample.mjs` compares the SQL check with it.
 
 ## Run locally
@@ -42,5 +44,5 @@ npm install
 aws amplifygen3 local run          # Postgres, auth and the Vite dev server
 npm run api                        # /api on 127.0.0.1:8787 (needs AWS credentials with Bedrock access)
 npm run check-sample               # SQL check vs. the planted answer key
-node scripts/check-cases.mjs       # volume pricing and per-product rules on synthetic invoices
+node scripts/check-cases.mjs       # volume pricing, per-product rules and minimums on synthetic invoices
 ```

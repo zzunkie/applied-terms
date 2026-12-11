@@ -92,11 +92,13 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     if (l) lines.push([inv.number, l[0], l[1], l[2], l[3], Number(l[4]), Number(l[5]), Number(m.expected), null, null])
   }
   if (lines.length === 0) return null
+  lines.sort((a, b) => a[2].localeCompare(b[2]) || a[0].localeCompare(b[0]) || a[1] - b[1])
   const total = round2(items.reduce((s, i) => s + i.over, 0) + minimums.reduce((s, m) => s + m.over, 0))
   const cur = terms.currency || 'USD'
   const checked = invoices.map((i) => i.number)
 
-  const bullets = items.map((i) => {
+  // [date it starts, text], put in date order once the minimum bullets are added.
+  const bullets: [string, string][] = items.map((i) => {
     const c = contractRule(terms, i.products[0])
     const what = describeRule(i, c)
     const instead = [
@@ -104,8 +106,8 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
       i.mode && i.mode !== c.mode ? (i.mode === 'volume' ? "every unit was priced at the tier the period's total reached" : 'each unit was priced at the tier it fell in') : null,
       Number(i.discount) !== c.discount ? `${pct(i.discount)} off list was applied instead of ${pct(c.discount)}${priceNote(Number(i.discount), c.discount)}` : null,
     ].filter(Boolean).join(', and ')
-    return `- ${list(i.products)}, ${shortDate(i.first_date)} to ${shortDate(i.last_date)} (${list(i.invoices)}, ${i.lines.toLocaleString('en-US')} lines): ${instead || what}. ` +
-      `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`
+    return [i.first_date, `- ${list(i.products)}, ${shortDate(i.first_date)} to ${shortDate(i.last_date)} (${list(i.invoices)}, ${i.lines.toLocaleString('en-US')} lines): ${instead || what}. ` +
+      `Billed ${money(i.billed, cur)}; under the order form ${money(i.expected, cur)}; difference ${money(i.over, cur)}.`]
   })
 
   const minimumLine = terms.minimum?.line ?? 'Minimum shortfall'
@@ -115,7 +117,7 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
       : m.basis
         ? `the shortfall below the ${money(m.monthly, cur)} monthly minimum was measured on ${MEASURE_TEXT[m.basis]} (${money(m.usage, cur)}) instead of ${MEASURE_TEXT[m.contract_basis]} (${money(m.contract_usage, cur)})`
         : `the shortfall below the ${money(m.monthly, cur)} monthly minimum does not match the order form`
-    bullets.push(`- ${minimumLine}, ${monthName(m.month)} (${m.invoice}): ${what}. Billed ${money(m.billed, cur)}; under the order form ${money(m.expected, cur)}; difference ${money(m.over, cur)}.`)
+    bullets.push([m.month, `- ${minimumLine}, ${monthName(m.month)} (${m.invoice}): ${what}. Billed ${money(m.billed, cur)}; under the order form ${money(m.expected, cur)}; difference ${money(m.over, cur)}.`])
   }
   const minimumTerm = minimums.length && terms.minimum ? `, and a minimum of ${money(terms.minimum.monthly, cur)} a month in ${MEASURE_TEXT[terms.minimum.basis]}` : ''
 
@@ -127,7 +129,7 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     `${terms.name} sets our usage pricing at ${pct(contract.discount)} off list prices, with ${SCOPE_LONG[contract.scope]}${contract.mode === 'volume' || items.some((i) => i.mode && i.mode !== contractRule(terms, i.products[0]).mode) ? ` and ${MODE_LONG[contract.mode]}` : ''}${minimumTerm}. ` +
       `We re-priced every line of ${list(checked)} against these terms, and ${lines.length === 1 ? 'one line was' : `${lines.length.toLocaleString('en-US')} lines were`} billed under a different rule:`,
     '',
-    ...bullets,
+    ...bullets.sort((a, b) => a[0].localeCompare(b[0])).map(([, text]) => text),
     '',
     `The total difference is ${money(total, cur)}. Each affected line, with the amount billed and the amount under the order form, is listed at the link below.`,
     '',

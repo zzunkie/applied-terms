@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { backend, count, loadSample, money, pct, SCOPE_LONG, totals, type Sample } from './lib/app'
+import { backend, count, loadSample, MEASURE_TEXT, money, pct, SCOPE_LONG, totals, type Sample } from './lib/app'
 import { buildRequest, type Snapshot } from './lib/request'
 import { Contracts, SignIn } from './Account'
 import { ReportView } from './Report'
@@ -106,7 +106,7 @@ function SamplePages({ page }: { page: 'sample' | 'contract' | 'request' }) {
       <h1>{terms.vendor} invoices, January to March 2026</h1>
       {tabs}
       <p className="lede">
-        Order form {terms.order_form} gives {terms.customer} {pct(terms.discount_pct)} off list prices, with {SCOPE_LONG[terms.tier_scope]}.
+        Order form {terms.order_form} gives {terms.customer} {pct(terms.discount_pct)} off list prices, with {SCOPE_LONG[terms.tier_scope]}{terms.minimum && <>, and sets a minimum of {money(terms.minimum.monthly, terms.currency)} a month in {MEASURE_TEXT[terms.minimum.basis]}</>}.
         {' '}The invoices list only quantity and amount per line, so Applied Terms re-prices each of the {count(t.lines)} lines under the order form and under other ways of counting and discounting, and finds the rule that reproduces the billed amount to the cent.
       </p>
       <ReportView terms={terms} invoices={invoices} />

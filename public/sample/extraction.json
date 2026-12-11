@@ -1,5 +1,5 @@
 {
-  "note": "What the /api server returned for order-form.pdf (Amazon Nova 2 Lite through Bedrock, 2,105 input and 451 output tokens). Saved so the sample opens without a model call.",
+  "note": "What the /api server returned for order-form.pdf (Amazon Nova 2 Lite through Bedrock, 2,300 input and 563 output tokens). Saved so the sample opens without a model call.",
   "evidence": [
     {
       "field": "Discount",
@@ -14,8 +14,12 @@
       "quote": "Each tier's price applies only to the units within that tier."
     },
     {
+      "field": "Minimum",
+      "quote": "Customer commits to usage of at least $45,000 per calendar month. Usage counts toward this minimum at the list prices in Section 2, before the Customer discount. If usage in a month is below the minimum, Provider will invoice the difference on that month's invoice as a \"Monthly minimum shortfall\" line."
+    },
+    {
       "field": "Messages",
-      "quote": "Messages 0 to 2,000,000 $4.00 ... 2,000,001 to 10,000,000 $3.20 ... Over 10,000,000 $2.40"
+      "quote": "Messages 0 to 2,000,000 $4.00 2,000,001 to 10,000,000 $3.20 Over 10,000,000 $2.40"
     },
     {
       "field": "Verify",

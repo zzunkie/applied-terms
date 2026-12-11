@@ -10,6 +10,11 @@
   "tier_scope": "all_regions",
   "tier_mode": "graduated",
   "renewal_cap_pct": 5,
+  "minimum": {
+    "monthly": 45000,
+    "line": "Monthly minimum shortfall",
+    "basis": "list"
+  },
   "products": [
     {
       "name": "Messages",

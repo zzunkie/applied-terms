@@ -1,6 +1,7 @@
 // Runs check_invoice on the three sample invoices through the local Data API (signed out,
 // as the demo does) and compares each line's rule with scripts/answer-key.json, written by
-// make-sample.mjs, which rates the invoices with its own code.
+// make-sample.mjs, which rates the invoices with its own code. A minimum true-up line must be
+// marked 'minimum' with the measure the vendor used.
 //
 // Run with the local stack up: node scripts/check-sample.mjs [http://localhost:3001]
 
@@ -54,6 +55,13 @@ for (const m of ['01', '02', '03']) {
   for (const [line, , , , , , expected, status, scope, disc] of data.lines) {
     const k = want.get(line)
     if (Math.abs(Number(expected) - k.expected) > 0.001) expMism++
+    if (k.minimum) {
+      // A minimum true-up line: the vendor's measure must be found and shown as off the order form.
+      const m = data.minimums?.find((x) => x.line === line)
+      const ok = status === 'minimum' && m?.basis === k.minimum
+      if (!ok) { mism++; console.log('  minimum mismatch', { line, status, measure: m?.basis, want: k.minimum }) }
+      continue
+    }
     const onContract = k.scope === terms.tier_scope && k.discount === terms.discount_pct
     // A line billed by the vendor's rule can also fit the contract (early-month lines in
     // tier 1), so only a line billed differently from the contract must carry that rule.
@@ -65,6 +73,7 @@ for (const m of ['01', '02', '03']) {
   }
   console.log(m, `${ms}ms`, JSON.stringify(data.summary), `rule mismatches ${mism}, expected-amount mismatches ${expMism}`)
   for (const f of data.findings) console.log('  finding', JSON.stringify(f))
+  for (const x of data.minimums ?? []) console.log('  minimum', JSON.stringify(x))
   bad += mism + expMism
 }
 process.exit(bad ? 1 : 0)
