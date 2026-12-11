@@ -3,11 +3,15 @@
 // contract is attributed to the planted rule and every other line to the contract.
 // Covers what make-sample.mjs does not: volume (all-units) tier pricing, per-product counts.
 //
-// Run with the local stack up: node scripts/check-cases.mjs [http://localhost:3001]
+// With --random N it instead draws N random order forms, usage and billing mistakes (see the end).
+//
+// Run with the local stack up: node scripts/check-cases.mjs [--random N] [http://localhost:3001]
 
 import { createClient } from '@aws-amplifygen3/backend-client-js'
 
-const backend = createClient(process.argv[2] ?? 'http://localhost:3001', 'hpk_v1.local')
+const args = process.argv.slice(2)
+const backend = createClient(args.find((a) => a.startsWith('http')) ?? 'http://localhost:3001', 'hpk_v1.local')
+const randomRuns = args.includes('--random') ? Number(args[args.indexOf('--random') + 1]) : 0
 
 let seed = 7
 function rand() {
@@ -16,7 +20,8 @@ function rand() {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296
 }
-const round2 = (x) => Math.round((x + Number.EPSILON) * 100) / 100
+// Rounds half a cent up the way a decimal billing system does (2117.805 is 2117.8049999… as a float).
+const round2 = (x) => Number(Math.round(Number(`${Number(x.toPrecision(12))}e2`)) + 'e-2')
 
 const regions = [['us', 0.4], ['eu', 0.3], ['ap', 0.2], ['sa', 0.1]]
 const daily = { Messages: 420_000, Verify: 12_000 }
@@ -168,7 +173,7 @@ const cases = [
 ]
 
 let failed = 0
-for (const c of cases) {
+for (const c of randomRuns ? [] : cases) {
   const lines = c.lines?.() ?? usage(2)
   const billed = rate(c.terms, lines, c.billed)
   const contract = rate(c.terms, lines, (l) => contractRule(c.terms, l.product))
@@ -208,4 +213,118 @@ for (const c of cases) {
   console.log(`${bad ? 'FAIL' : 'ok  '} ${c.name}: ${s.off_contract}/${s.lines} lines off contract, over ${s.over}; findings ${data.findings.map((f) => `${f.product} ${f.scope}/${f.mode}/${f.discount}%`).join(', ') || 'none'}${tu ? `; true-up billed ${tu.billed} on ${tu.basis}, order form ${tu.expected}` : ''}`)
   failed += bad
 }
+if (randomRuns) await randomCheck(randomRuns)
 process.exit(failed ? 1 : 0)
+
+/**
+ * Random order forms: 1 to 3 products with 1 to 4 tiers, any tier count, tier pricing, round discount
+ * and, in about a third, a monthly minimum; usage over 1 to 8 regions for one month. In about four
+ * of five months the vendor bills one product or all of them under another count, tier pricing or
+ * discount from a random day, or measures the minimum another way. Every line is then checked:
+ * a line billed differently from the order form must come back with the planted rule (or another
+ * rule that gives the same cents for it), and every other line as billed under the order form.
+ */
+async function randomCheck(n) {
+  const pick = (xs) => xs[Math.floor(rand() * xs.length)]
+  const nice = (x) => { const e = 10 ** Math.floor(Math.log10(x) - 1); return Math.max(1, Math.round(x / e) * e) }
+  const SCOPES = ['all_regions', 'per_region', 'per_day'], MODES = ['graduated', 'volume'], DISCOUNTS = [0, 5, 10, 15, 20, 25, 30]
+  const REGIONS = ['us-east', 'us-west', 'eu-west', 'eu-central', 'ap-south', 'ap-northeast', 'sa-east', 'ca-central']
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0)
+  const t = { months: 0, planted: 0, visible: 0, lines: 0, off: 0, exact: 0, alias: 0, missed: 0, clean: 0, falseFlags: 0, minimums: 0, minimumOk: 0, ms: [] }
+  for (let run = 1; run <= n; run++) {
+    const month = 1 + Math.floor(rand() * 12), days = new Date(Date.UTC(2026, month, 0)).getUTCDate()
+    const regs = REGIONS.slice(0, 1 + Math.floor(rand() * 8)).map((r) => [r, 0.3 + rand()])
+    const shareSum = sum(regs.map((r) => r[1]))
+    const scope = pick(SCOPES), mode = pick(MODES), discount = pick(DISCOUNTS)
+    const products = [], perDay = {}
+    for (const name of ['Messages', 'Verify', 'Lookup'].slice(0, 1 + Math.floor(rand() * 3))) {
+      perDay[name] = Math.round(10 ** (3 + rand() * 3))
+      const span = scope === 'per_day' ? perDay[name] : scope === 'per_region' ? perDay[name] * days / regs.length : perDay[name] * days
+      const tiers = []; let from = 0, list = Math.round((1 + rand() * 39) * 100) / 100
+      const k = Math.floor(rand() * 4)
+      for (let i = 0; i < k; i++) {
+        const to = nice(from + span * (0.15 + rand() * 0.6) / (k + 1)); if (to <= from) break
+        tiers.push({ from, to, list }); from = to; list = Math.max(0.01, Math.round(list * (0.6 + rand() * 0.35) * 100) / 100)
+      }
+      tiers.push({ from, to: null, list })
+      products.push({ name, tiers })
+    }
+    const terms = { vendor: 'Random Vendor', name: `random ${run}`, currency: 'USD', discount_pct: discount, unit_size: 1000, tier_scope: scope, tier_mode: mode, products }
+    const lines = []
+    for (let d = 1; d <= days; d++) {
+      const date = `2026-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+      for (const p of products) for (const [region, share] of regs) lines.push({ line: lines.length + 1, date, product: p.name, region, qty: Math.max(1, Math.round(perDay[p.name] * share / shareSum * (0.6 + rand() * 0.8))) })
+    }
+    const contractOf = () => ({ scope, mode, discount })
+    const contract = rate(terms, lines, contractOf)
+    const kinds = ['scope', 'mode', 'discount']
+    let plantedRule = null, from = null, only = null, minimumBasis = null
+    if (rand() < 0.35) {
+      const net = sum(contract)
+      terms.minimum = { monthly: nice(net * (0.9 + rand() * 0.3)), line: 'Monthly minimum shortfall', basis: pick(['list', 'net']) }
+      kinds.push('minimum')
+    }
+    if (rand() < 0.8) {
+      const kind = pick(kinds); t.planted++
+      if (kind === 'minimum') minimumBasis = pick(['list', 'net', 'billed', 'full'].filter((b) => b !== terms.minimum.basis))
+      else {
+        plantedRule = { scope, mode, discount }
+        if (kind === 'scope') plantedRule.scope = pick(SCOPES.filter((x) => x !== scope))
+        if (kind === 'mode') plantedRule.mode = pick(MODES.filter((x) => x !== mode))
+        if (kind === 'discount') plantedRule.discount = pick(DISCOUNTS.filter((x) => x !== discount))
+        from = rand() < 0.5 ? lines[0].date : lines[Math.floor(rand() * lines.length)].date
+        only = rand() < 0.5 ? null : pick(products).name
+      }
+    }
+    const billedRule = (l) => (plantedRule && l.date >= from && (!only || l.product === only) ? plantedRule : contractOf())
+    const billed = rate(terms, lines, billedRule)
+    const p = lines.map((l, i) => ({ ...l, amount: billed[i] }))
+    let trueUp = null
+    if (terms.minimum) {
+      const m = terms.minimum
+      const u = { list: round2(sum(rate(terms, lines, () => ({ scope, mode, discount: 0 }), true))), net: round2(sum(contract)), billed: round2(sum(billed)) }
+      const by = (b) => round2(b === 'full' ? m.monthly : Math.max(0, m.monthly - u[b]))
+      const amount = by(minimumBasis ?? m.basis)
+      if (amount > 0) { trueUp = { line: lines.length + 1, amount, expected: by(m.basis), by }; p.push({ line: trueUp.line, date: lines[lines.length - 1].date, product: m.line, region: '', qty: 1, amount }) }
+    }
+    const t0 = Date.now()
+    const { data, error } = await backend.rpc('check_invoice', { p_terms: terms, p_lines: p })
+    t.ms.push(Date.now() - t0)
+    if (error) { console.error(`run ${run}`, error); process.exit(1) }
+    t.months++
+    const byRule = new Map()
+    const amountUnder = (r) => { const k = `${r.scope}|${r.mode}|${r.discount}`; if (!byRule.has(k)) byRule.set(k, rate(terms, lines, () => r)); return byRule.get(k) }
+    let visible = false, bad = 0
+    for (const [line, , , , , , expected, status, sc, disc, md] of data.lines) {
+      if (trueUp && line === trueUp.line) {
+        t.minimums++
+        const r = data.minimums?.[0]
+        const ok = trueUp.amount === trueUp.expected ? status === 'contract'
+          : status === 'minimum' && r && trueUp.by(r.basis) === trueUp.amount && Math.abs(Number(r.expected) - trueUp.expected) < 0.001
+        if (ok) t.minimumOk++; else { bad++; console.log(`   run ${run} minimum`, { status, got: r, trueUp: { ...trueUp, by: undefined }, minimum: terms.minimum, planted: minimumBasis }) }
+        if (trueUp.amount !== trueUp.expected) visible = true
+        continue
+      }
+      const i = line - 1; t.lines++
+      if (Math.abs(Number(expected) - contract[i]) > 0.001) { t.priceDiff = (t.priceDiff ?? 0) + 1; if (t.priceDiff <= 3) console.log(`   run ${run} line ${line} order form price`, { sql: expected, here: contract[i], qty: lines[i].qty, terms: JSON.stringify(terms.products.find((x) => x.name === lines[i].product)), scope, mode, discount }) }
+      if (Math.abs(billed[i] - contract[i]) > 0.001) {
+        visible = true; t.off++
+        const r = billedRule(lines[i])
+        if (status === 'rule' && sc === r.scope && md === r.mode && Number(disc) === r.discount) t.exact++
+        else if (status === 'rule' && Math.abs(amountUnder({ scope: sc, mode: md, discount: Number(disc) })[i] - billed[i]) < 0.001) t.alias++
+        else { t.missed++; bad++; if (bad <= 2) console.log(`   run ${run} line ${line}`, { status, sc, md, disc, planted: r, billed: billed[i], contract: contract[i] }) }
+      } else {
+        t.clean++
+        if (status !== 'contract') { t.falseFlags++; bad++; if (bad <= 2) console.log(`   run ${run} line ${line} flagged`, { status, sc, md, disc }) }
+      }
+    }
+    if (visible) t.visible++
+    failed += bad
+  }
+  t.ms.sort((a, b) => a - b)
+  console.log(`${t.months} random months, ${t.planted} with a planted mistake (${t.visible} that changed at least one amount)`)
+  console.log(`${t.lines} usage lines: ${t.off} billed differently from the order form, ${t.exact} attributed to the planted rule, ${t.alias} to another rule with the same cents, ${t.missed} missed`)
+  console.log(`${t.clean} lines billed as the order form says: ${t.falseFlags} flagged`)
+  console.log(`${t.minimums} minimum shortfall lines: ${t.minimumOk} read correctly`)
+  console.log(`check_invoice: median ${t.ms[t.ms.length >> 1]} ms, slowest ${t.ms[t.ms.length - 1]} ms`)
+}

@@ -55,6 +55,25 @@ $9,974.82 above the order form. `scripts/make-sample.mjs` rates the invoices wit
 code and writes the rule behind each line to an answer key; `npm run check-sample` compares
 the SQL check with it line by line.
 
+`node scripts/check-cases.mjs --random 1000` goes wider. It draws 1,000 random order forms
+(1 to 3 products with 1 to 4 tiers, each way of counting tier volume, graduated or volume
+pricing, a round discount, and a monthly minimum in about a third of them) with a month of
+usage over 1 to 8 regions. In four months out of five it plants one billing mistake from a
+random day: another count, the other tier pricing, another discount, or the minimum measured
+another way. The script rates the invoice with its own code and compares every line of the
+SQL result with the planted rule:
+
+| Lines | Result |
+|---|---|
+| 55,239 usage lines billed differently from the order form | 53,534 attributed to the planted rule, 1,705 to another rule that gives the same cents for that line, 0 missed |
+| 210,391 usage lines billed as the order form says | 0 flagged |
+| 173 minimum shortfall lines | 173 measured as billed |
+
+The first runs found two faults that the sample did not show, both fixed in the last three
+migrations: a line of a few cents that fits both -1% and 0% was left unexplained, and when
+several rules reproduced the same lines, one that changed more than the contract needed
+could be reported.
+
 ## How it is built
 
 ```mermaid
@@ -91,6 +110,7 @@ npm run api                        # /api on 127.0.0.1:8787, see below
 node scripts/make-sample.mjs       # sample files and scripts/answer-key.json
 npm run check-sample               # SQL check vs. the answer key
 node scripts/check-cases.mjs       # pricing modes, per-product rules and minimums on synthetic invoices
+node scripts/check-cases.mjs --random 1000   # random order forms with planted mistakes
 ```
 
 `npm run api` reads AWS credentials from the usual SDK chain and needs Bedrock access to
