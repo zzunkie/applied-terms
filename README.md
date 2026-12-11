@@ -1,48 +1,109 @@
 # Applied Terms
 
-Checks a usage-based SaaS invoice against the order form, line by line.
+Applied Terms checks a usage-based SaaS invoice against the order form, line by line. It
+finds the pricing rule the vendor's billing system actually applied to each line, shows
+where that rule departs from the order form, and writes the correction request.
 
-An invoice export lists each usage line's quantity and amount, but not which price tier or
-discount produced the amount. Tier prices depend on how much was used earlier in the month,
-so Applied Terms re-prices every line under the order form and under other ways a billing
-system might count, price and discount (volume across all regions, per region, or per day;
-each unit at its own tier, or every unit at the tier the total reaches; any round discount),
-and keeps the rule that reproduces the billed amount to the cent. Lines
-that only another rule reproduces are grouped, totalled against the order form price, and
-explained by the first line where the rules part. A correction request letter and a
-read-only link for the vendor are built from the same numbers.
+- Live app: https://preview-4y2m--applied-terms.amplify.app (the sample opens without
+  signing in)
+- Category: Workplace efficiency (`#workplace-efficiency`)
+
+## The problem
+
+A company that pays several usage-based vendors (messaging, identity checks, data lookups)
+gets an invoice export per vendor each month: thousands of lines, each with a quantity and an
+amount. The export does not say which price tier or discount produced the amount. Tier prices
+depend on how much was used earlier in the month and on how the vendor counts that usage
+(across all regions, per region, per day), so a single line cannot be checked by looking at
+it. A finance or FinOps analyst who suspects a billing error has to rebuild the vendor's
+rating logic in a spreadsheet, and most of the time nobody does.
+
+## What it does
+
+1. Upload the order form PDF. Amazon Nova 2 Lite, through Amazon Bedrock,
+   reads the discount, the tier table, how tier volume is counted, how tier prices apply and
+   any monthly minimum. Each value is shown with the sentence it came from, checked in code,
+   and saved only after the user confirms it.
+2. Upload the vendor's line-item CSV. The columns are matched by name and can be
+   changed.
+3. One SQL function, `check_invoice`, prices every line under the order form and
+   under the other rules a billing system might use: tier volume counted across all regions,
+   per region or per day; each unit at its own tier, or every unit at the tier the total
+   reaches; any round discount. It keeps the rule that reproduces the billed amount to the
+   cent. Lines that only another rule reproduces are grouped, totalled against the order
+   form, and explained by the first line where the two rules give different prices. When a
+   second rule also fits some of those lines, the report names the line that rules it out.
+   A minimum shortfall line is re-measured the same way (usage after the discount, at list
+   prices, as billed, or no usage at all).
+4. The findings become a correction request letter with every affected line
+   attached, and a read-only link the vendor can open without an account.
+
+## Sample
+
+The app opens on a fictional vendor, Kestrel Relay, and three monthly invoices with 2,161
+lines across eight regions. Three billing mistakes are planted:
+
+| Month | What the vendor's system did | Lines | Above the order form |
+|---|---|---|---|
+| January | Measured the $45,000 monthly minimum on usage after the 20% discount; the order form counts usage at list prices, so no shortfall was owed | 1 | $1,024.92 |
+| February | Counted Messages tier volume separately in each region instead of across regions | 184 | $6,578.73 |
+| March 14 to 31 | Applied 12% off list instead of 20% (the same amounts as a 10% list price increase at 20% off) | 432 | $2,371.17 |
+
+The check finds all three, with no false positives among the other 1,544 lines, and totals
+$9,974.82 above the order form. `scripts/make-sample.mjs` rates the invoices with its own
+code and writes the rule behind each line to an answer key; `npm run check-sample` compares
+the SQL check with it line by line.
 
 ## How it is built
 
-- **Amplify Gen 3** app: a Vite + React site and a small Node.js server for `/api`, packaged
-  by `@aws-amplifygen3/adapter-nodejs` (`amplify.jsonc`).
-- **Postgres backend** (`migrations/`): contracts, invoices, correction requests and an
-  extraction log, each with row level security. The check itself is one SQL function,
-  `check_invoice(terms, lines)`, called through the Data API; the signed-out sample and
-  "check your own invoice" call it without storing anything. Vendors open a request through
-  `shared_request(token)`.
-- **Amazon Bedrock** (Amazon Nova 2 Lite through its global inference profile, pinned by an
-  Amplify integration): `POST
-  /api/extract-terms` reads the pricing table from an order form PDF with the Converse API
-  and a tool schema. The result is checked in code (`shared/terms.mjs`) and shown with the
-  sentence each value came from; the user edits and saves it. Each call is logged as the
-  signed-in user first, and a trigger caps it at 10 a day per user.
+```mermaid
+flowchart LR
+  B[Browser: Vite + React] -->|Data API, publishable key| P[(Amplify Postgres:<br/>tables with row level security,<br/>check_invoice)]
+  B -->|POST /api/extract-terms| N[Node.js server on Amplify]
+  N -->|Converse, PDF document + tool schema| BR[Amazon Bedrock:<br/>Nova 2 Lite]
+  N -->|logs the call as the user| P
+```
 
-## Sample data
-
-`scripts/make-sample.mjs` writes a fictional vendor's order form and three monthly invoices
-(2,161 lines) to `public/sample/`, with three billing mistakes planted: in January, the
-minimum shortfall measured on usage after the discount while the order form counts usage at
-list prices; in February, message tiers counted per region; from March 14, 12% off instead
-of 20%. It also writes
-`scripts/answer-key.json`, and `scripts/check-sample.mjs` compares the SQL check with it.
+- AWS Amplify Gen 3 hosts the site and a small Node.js server for `/api`, packaged by
+  `@aws-amplifygen3/adapter-nodejs` (`amplify.jsonc`). Sign-in is Amplify's email and
+  password auth.
+- Amplify Postgres (`migrations/`) holds contracts, invoices, correction requests and an
+  extraction log, each with row level security that limits rows to their owner. The check
+  is `check_invoice(terms, lines)`, called through the Data API. The sample and "Check your
+  own invoice" call it signed out and store nothing. A vendor opens a request through
+  `shared_request(token)`, which returns only the frozen snapshot for that token.
+- Amazon Bedrock is connected as an Amplify integration pinned to the Nova 2 Lite global
+  inference profile. The server sends the PDF as a document block and forces a tool call
+  whose schema asks for the quoted sentence before each value. `shared/terms.mjs` validates
+  the result. A database trigger caps reads at 10 a day per user.
+- The app was built with the AWS Amplify skill from the Agent Toolkit for AWS. How the skill
+  shaped the code is in [docs/amplify-skill.md](docs/amplify-skill.md).
 
 ## Run locally
 
+Requires Node.js 22, Docker, and AWS CLI 2.43 or later (for `aws amplifygen3`).
+
 ```sh
 npm install
-aws amplifygen3 local run          # Postgres, auth and the Vite dev server
-npm run api                        # /api on 127.0.0.1:8787 (needs AWS credentials with Bedrock access)
-npm run check-sample               # SQL check vs. the planted answer key
-node scripts/check-cases.mjs       # volume pricing, per-product rules and minimums on synthetic invoices
+aws amplifygen3 local run          # Postgres, auth, migrations and the Vite dev server
+npm run api                        # /api on 127.0.0.1:8787, see below
+node scripts/make-sample.mjs       # sample files and scripts/answer-key.json
+npm run check-sample               # SQL check vs. the answer key
+node scripts/check-cases.mjs       # pricing modes, per-product rules and minimums on synthetic invoices
 ```
+
+`npm run api` reads AWS credentials from the usual SDK chain and needs Bedrock access to
+`BEDROCK_MODEL_ID` (for example `global.amazon.nova-2-lite-v1:0`) in `BEDROCK_REGION`, plus
+`AMPLIFY_BACKEND_URL=http://localhost:3001` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY=hpk_v1.local`.
+Everything except reading a PDF works without it.
+
+## Cost
+
+The app runs on the Amplify Basic plan, which has no charge. Reading one order form costs
+about $0.002 in Bedrock tokens (2,300 input and 563 output tokens for the sample). All AWS
+usage on the account through December 10, mostly model trials while building, came to $0.15
+and was covered by free tier credits.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
