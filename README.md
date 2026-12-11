@@ -4,8 +4,7 @@ Applied Terms checks a usage-based SaaS invoice against the order form, line by 
 finds the pricing rule the vendor's billing system actually applied to each line, shows
 where that rule departs from the order form, and writes the correction request.
 
-- Live app: https://preview-4y2m--applied-terms.amplify.app (the sample opens without
-  signing in)
+- Live app: https://applied-terms.amplify.app (the sample opens without signing in)
 - Category: Workplace efficiency (`#workplace-efficiency`)
 
 ## The problem
