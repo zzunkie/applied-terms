@@ -63,8 +63,8 @@ const SCOPE_OPTIONS: Record<Scope, string> = {
   per_day: 'From zero every day',
 }
 const MODE_OPTIONS: Record<Mode, string> = {
-  graduated: 'Each unit at the price of the tier it falls in',
-  volume: "All units at the price of the tier the total reaches",
+  graduated: 'Graduated: each unit at the price of the tier it falls in',
+  volume: 'Volume: all units at the price of the tier the total reaches',
 }
 
 /** Editable terms. Values stay as typed; checkTerms reports problems before saving. */

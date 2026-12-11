@@ -91,7 +91,7 @@ function FindingView({ f, contract, cur, unit, color }: { f: Finding; contract: 
       <p>
         The order form gives {pct(contract.discount)} off list, with {how(contract, modeDiffers || contract.mode === 'volume')}.
         {' '}These lines reproduce to the cent only with {[scopeDiffers && SCOPE_LONG[rule.scope], modeDiffers && MODE_LONG[rule.mode], discDiffers && `${pct(rule.discount)} off list`].filter(Boolean).join(', and ')}.
-        {change !== null && <> The same amounts come from {priceChangeText(change, contract.discount)}, which is how a list price increase would show.</>}
+        {change !== null && <> The same amounts also come from {priceChangeText(change, contract.discount)}, so a list price {change > 0 ? 'increase' : 'cut'} would bill exactly these amounts.</>}
       </p>
       {p && (
         <p>
@@ -122,7 +122,7 @@ function MinimumView({ m, terms, cur, hasFindings }: { m: MinimumCheck; terms: T
       <p className="figures">1 line · billed {money(Number(m.billed), cur)} · <strong>{versus(Number(m.billed) - Number(m.expected), cur)}</strong></p>
       <p>
         The order form sets a minimum of {money(Number(m.monthly), cur)} a month in {MEASURE_TEXT[m.contract_basis]}.
-        {' '}Under the order form, {monthName(m.month)} {MEASURE_TEXT[m.contract_basis]} total {money(usageOn(m, m.contract_basis), cur)}, so {Number(m.expected) > 0 ? <>the shortfall is {money(Number(m.expected), cur)}</> : 'there is no shortfall'}.
+        {' '}Measured that way, {monthName(m.month)} comes to {money(usageOn(m, m.contract_basis), cur)}, so {Number(m.expected) > 0 ? <>the shortfall is {money(Number(m.expected), cur)}</> : 'there is no shortfall'}.
         {' '}{basis === 'full'
           ? <>The billed {money(Number(m.billed), cur)} is the whole minimum, as if there had been no usage.</>
           : basis

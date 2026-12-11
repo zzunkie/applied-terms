@@ -32,7 +32,7 @@ export function TryFile() {
   return (
     <main>
       <h1>Check your own invoice</h1>
-      <p className="lede">Enter the usage pricing from your order form, then load the invoice's line-item CSV. The check runs on the server and nothing is saved. Sign in to keep contracts, read the terms from the order form PDF, and send the vendor a correction request.</p>
+      <p className="lede">Enter the usage pricing from your order form, then load the invoice's line-item CSV to check it without an account. Sign in to keep contracts, read the terms from the order form PDF, and send the vendor a correction request.</p>
 
       <h2>Order form terms</h2>
       <p className="muted">Or <button type="button" className="link" onClick={useSample}>fill in the sample order form's terms</button> and try one of the <a href="./sample/invoice-2026-02.csv" download>sample invoices</a>.</p>

@@ -159,9 +159,9 @@ export function asPriceChange(disc: number, contractDisc: number): number | null
   return round !== 0 && Math.abs(change - round) < 1e-9 ? round : null
 }
 
-/** "list prices 10% above the order form's, at 20% off" */
+/** "list prices 10% above the order form's with the 20% discount" */
 export function priceChangeText(change: number, contractDisc: number) {
-  return `list prices ${pct(Math.abs(change))} ${change > 0 ? 'above' : 'below'} the order form's, at ${pct(contractDisc)} off`
+  return `list prices ${pct(Math.abs(change))} ${change > 0 ? 'above' : 'below'} the order form's with the ${pct(contractDisc)} discount`
 }
 
 export const EMPTY_TERMS: Terms = {
