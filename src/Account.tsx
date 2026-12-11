@@ -144,6 +144,7 @@ function ContractForm({ existing, onSaved }: { existing?: ContractRow; onSaved?:
       {!existing && <><a className="back" href="#/me">Your contracts</a><h1>Add a contract</h1></>}
       <label className="drop">
         <input type="file" accept="application/pdf,.pdf" disabled={!!busy} onChange={(e) => extract(e.target.files?.[0])} />
+        <span className="pick">Choose the order form PDF</span>
         <span className="muted">Order form PDF (up to 3 MB, 10 a day). Amazon Nova 2 Lite reads the pricing into the table below through Amazon Bedrock. Check every value before saving.</span>
       </label>
       {busy && <p className="muted">{busy}</p>}

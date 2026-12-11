@@ -46,6 +46,7 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
     <div className="import">
       <label className="drop">
         <input type="file" accept=".csv,text/csv" onChange={(e) => pick(e.target.files?.[0])} />
+        <span className="pick">{file ? 'Choose another CSV' : 'Choose the invoice CSV'}</span>
         <span className="muted">The invoice's line-item export (CSV): one row per usage line, with date, product, quantity and amount. It is read in your browser.</span>
       </label>
       {file && (
