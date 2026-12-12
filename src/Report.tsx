@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import {
-  asPriceChange, cap, contractRule, count, describeRule, MEASURE_LABEL, MEASURE_TEXT, MODE_LONG, usageOn, versus, monthName, money, pct, priceChangeText, SCOPE_LONG, SCOPE_TEXT, shortDate, TOTAL_TEXT, totals,
+  allMatch, asPriceChange, cap, contractRule, count, describeRule, MEASURE_LABEL, MEASURE_TEXT, MODE_LONG, usageOn, versus, monthName, money, pct, priceChangeText, SCOPE_LONG, SCOPE_TEXT, shortDate, summaryText, TOTAL_TEXT, totals,
   type CheckedInvoice, type Finding, type LineResult, type MinimumCheck, type Mode, type Rule, type Scope, type Terms,
 } from './lib/app'
 
@@ -16,7 +16,6 @@ type Props = { terms: Terms; invoices: CheckedInvoice[] }
 
 /** Everything the check found across a contract's invoices. */
 export function ReportView({ terms, invoices }: Props) {
-  const t = totals(invoices)
   const cur = terms.currency || 'USD'
   const legend = useMemo(() => {
     const m: Legend = new Map()
@@ -29,12 +28,7 @@ export function ReportView({ terms, invoices }: Props) {
 
   return (
     <>
-      <p className="headline">
-        {t.off === 0
-          ? `All ${count(t.lines)} lines match the order form.`
-          : `${count(t.off)} of ${count(t.lines)} lines ${t.off === 1 ? 'was' : 'were'} billed under a different rule: ${versus(t.over, cur)}.`}
-        {t.unexplained > 0 && ` ${count(t.unexplained)} lines match no rule the app tries; they are listed below.`}
-      </p>
+      <p className="headline">{summaryText(invoices, cur)}</p>
 
       <Strip terms={terms} invoices={invoices} legend={legend} />
 
@@ -43,7 +37,7 @@ export function ReportView({ terms, invoices }: Props) {
           <Fragment key={inv.number}>
             <h2>{inv.number}{inv.report.summary.first_date && <span className="muted"> · {monthName(inv.report.summary.first_date)}</span>}</h2>
             {inv.report.findings.length === 0 && offMinimums(inv).length === 0
-              ? <p className="ok">All {count(inv.report.summary.lines)} lines match the order form.</p>
+              ? <p className={allMatch([inv]) ? 'ok' : undefined}>{matchText(inv)}</p>
               : [...inv.report.findings].sort((a, b) => Math.abs(Number(b.over)) - Math.abs(Number(a.over))).map((f) => (
                 <FindingView key={ruleKey(f.scope, f.mode, f.discount) + f.product} f={f} contract={contractRule(terms, f.product)} cur={cur}
                   unit={unitOf(terms, f.product)} color={legend.get(ruleKey(f.scope, f.mode, f.discount))!.color} />
@@ -56,6 +50,13 @@ export function ReportView({ terms, invoices }: Props) {
       <LineTable terms={terms} invoices={invoices} cur={cur} legend={legend} />
     </>
   )
+}
+
+/** An invoice with nothing billed under another rule: all lines match, or no rule reproduces the rest. */
+function matchText({ report: { summary: s } }: CheckedInvoice) {
+  if (s.contract === s.lines) return s.lines === 1 ? 'The one line matches the order form.' : `All ${count(s.lines)} lines match the order form.`
+  const rest = s.lines - s.contract
+  return `${count(s.contract)} of ${count(s.lines)} lines match the order form; no rule reproduces the other ${rest === 1 ? 'one' : count(rest)}.`
 }
 
 function minimumOf(invoices: CheckedInvoice[], invoice: string | undefined, line: number) {
@@ -187,7 +188,11 @@ type Filter = 'off' | 'unexplained' | 'all'
 
 function LineTable({ terms, invoices, cur, legend }: Props & { cur: string; legend: Legend }) {
   const [invoice, setInvoice] = useState('all')
-  const [filter, setFilter] = useState<Filter>('off')
+  // Open on the lines worth a look: those billed under another rule, else those no rule reproduces.
+  const [filter, setFilter] = useState<Filter>(() => {
+    const t = totals(invoices)
+    return t.off > 0 || t.unexplained + t.notRated === 0 ? 'off' : t.unexplained > 0 ? 'unexplained' : 'all'
+  })
   const [shown, setShown] = useState(PAGE)
   const rows = useMemo(() => {
     const out: (LineResult & { invoice?: string })[] = []
@@ -215,7 +220,7 @@ function LineTable({ terms, invoices, cur, legend }: Props & { cur: string; lege
           <option value="unexplained">Not reproduced by any rule</option>
           <option value="all">All lines</option>
         </select></label>
-        <span className="muted">{count(rows.length)} lines</span>
+        <span className="muted">{count(rows.length)} {rows.length === 1 ? 'line' : 'lines'}</span>
       </div>
       <div className="scroll">
         <table className="grid">

@@ -1,8 +1,8 @@
 # Applied Terms
 
 Applied Terms checks a usage-based SaaS invoice against the order form, line by line. It
-finds the pricing rule the vendor's billing system actually applied to each line, shows
-where that rule departs from the order form, and writes the correction request.
+works out which pricing rule reproduces each billed amount to the cent, shows where that rule
+departs from the order form, and writes the correction request.
 
 - Live app: https://applied-terms.amplify.app (the sample opens without signing in)
 - Category: Workplace efficiency (`#workplace-efficiency`)
@@ -68,6 +68,13 @@ SQL result with the planted rule:
 | 210,391 usage lines billed as the order form says | 0 flagged |
 | 173 minimum shortfall lines | 173 measured as billed |
 
+`node scripts/check-edges.mjs` covers inputs a real export can bring, through the app's own CSV
+reader, report text and request builder: repeated line numbers and a file holding two invoices,
+blank quantity or amount cells, a charge no rule reproduces, a line with no usage, a contract
+amount of exactly half a cent, and a usage overcharge offset by an undercharged minimum
+shortfall line, where the request must not ask for a credit. The report, the request and its
+downloadable CSV must agree on the total.
+
 The first runs found two faults that the sample did not show, both fixed in the last three
 migrations: a line of a few cents that fits both -1% and 0% was left unexplained, and when
 several rules reproduced the same lines, one that changed more than the contract needed
@@ -102,14 +109,27 @@ flowchart LR
 
 Requires Node.js 22, Docker, and AWS CLI 2.43 or later (for `aws amplifygen3`).
 
+In one terminal, install and start the local stack; it keeps running:
+
 ```sh
 npm install
 aws amplifygen3 local run          # Postgres, auth, migrations and the Vite dev server
+```
+
+In a second terminal, the PDF reading route; it keeps running too:
+
+```sh
 npm run api                        # /api on 127.0.0.1:8787, see below
+```
+
+In a third, the checks:
+
+```sh
 node scripts/make-sample.mjs       # sample files and scripts/answer-key.json
 npm run check-sample               # SQL check vs. the answer key
 node scripts/check-cases.mjs       # pricing modes, per-product rules and minimums on synthetic invoices
 node scripts/check-cases.mjs --random 1000   # random order forms with planted mistakes
+node scripts/check-edges.mjs       # repeated line numbers, blank cells, half a cent, offsets
 ```
 
 `npm run api` reads AWS credentials from the usual SDK chain and needs Bedrock access to

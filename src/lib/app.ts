@@ -83,6 +83,7 @@ export const monthName = (s: string) => d(s).toLocaleDateString('en-US', { month
 export const longDate = (s: string) => d(s).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 /** "$12.00 above the order form", or below when the vendor billed less. */
 export function versus(over: number, cur = 'USD') {
+  if (Math.abs(over) < 0.005) return 'no net difference from the order form'
   return `${money(Math.abs(over), cur)} ${over < 0 ? 'below' : 'above'} the order form`
 }
 export const pct = (x: number) => `${Number(x).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`
@@ -221,7 +222,11 @@ export function guessColumns(header: string[]): Partial<Record<Field, number>> {
   return out
 }
 
-const number = (s: string) => Number(String(s).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1'))
+// A blank cell is no number, not zero.
+const number = (s: string) => {
+  const t = String(s).replace(/[$,\s]/g, '').replace(/^\((.*)\)$/, '-$1')
+  return t === '' ? NaN : Number(t)
+}
 function isoDate(s: string): string | null {
   const t = s.trim()
   let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/)
@@ -231,23 +236,41 @@ function isoDate(s: string): string | null {
   return null
 }
 
-export type ReadInvoice = { lines: InvoiceLine[]; invoiceNumber: string | null; skipped: number; products: string[] }
+export type ReadInvoice = {
+  lines: InvoiceLine[]
+  invoiceNumber: string | null
+  /** Every invoice number in the file; more than one means the file must be split first. */
+  invoiceNumbers: string[]
+  skipped: number
+  /** The file's line numbers repeat or are missing, so lines are numbered in file order. */
+  renumbered: boolean
+  products: string[]
+}
 
 export function readInvoice(rows: string[][], cols: Partial<Record<Field, number>>): ReadInvoice {
   const lines: InvoiceLine[] = []
+  const vendorLines: number[] = []
+  const invoiceNumbers = new Set<string>()
   let skipped = 0
-  let invoiceNumber: string | null = null
   rows.slice(1).forEach((r, i) => {
     const date = isoDate(r[cols.date!] ?? '')
     const qty = number(r[cols.qty!] ?? '')
     const amount = number(r[cols.amount!] ?? '')
     const product = (r[cols.product!] ?? '').trim()
     if (!date || !product || !Number.isFinite(qty) || !Number.isFinite(amount)) { skipped++; return }
-    const lineNo = cols.line !== undefined ? Number(r[cols.line]) : NaN
-    lines.push({ line: Number.isInteger(lineNo) ? lineNo : i + 1, date, product, region: cols.region !== undefined ? (r[cols.region] ?? '').trim() : '', qty, amount })
-    if (!invoiceNumber && cols.invoice !== undefined) invoiceNumber = (r[cols.invoice] ?? '').trim() || null
+    vendorLines.push(cols.line !== undefined ? number(r[cols.line] ?? '') : NaN)
+    lines.push({ line: i + 1, date, product, region: cols.region !== undefined ? (r[cols.region] ?? '').trim() : '', qty, amount })
+    const inv = cols.invoice !== undefined ? (r[cols.invoice] ?? '').trim() : ''
+    if (inv) invoiceNumbers.add(inv)
   })
-  return { lines, invoiceNumber, skipped, products: [...new Set(lines.map((l) => l.product))] }
+  // The check needs one number per line: the vendor's when each line has its own, else the file order.
+  const usable = vendorLines.every(Number.isInteger) && new Set(vendorLines).size === vendorLines.length
+  if (usable) lines.forEach((l, i) => { l.line = vendorLines[i] })
+  return {
+    lines, invoiceNumber: [...invoiceNumbers][0] ?? null, invoiceNumbers: [...invoiceNumbers], skipped,
+    renumbered: cols.line !== undefined && lines.length > 0 && !usable,
+    products: [...new Set(lines.map((l) => l.product))],
+  }
 }
 
 // ---- Sample ----------------------------------------------------------------------------
@@ -268,12 +291,63 @@ export async function loadSample(): Promise<Sample> {
 }
 
 export function totals(invoices: CheckedInvoice[]) {
-  return invoices.reduce((t, i) => ({
-    lines: t.lines + i.report.summary.lines,
-    off: t.off + i.report.summary.off_contract,
-    unexplained: t.unexplained + i.report.summary.unexplained,
-    billed: t.billed + Number(i.report.summary.billed),
-    expected: t.expected + Number(i.report.summary.expected),
-    over: t.over + Number(i.report.summary.over),
-  }), { lines: 0, off: 0, unexplained: 0, billed: 0, expected: 0, over: 0 })
+  const t = {
+    lines: 0, contract: 0, off: 0, unexplained: 0, notRated: 0, billed: 0, expected: 0, over: 0,
+    /** Billed and order form amounts of the lines no rule reproduces; unpriced counts those without an order form amount. */
+    unexplainedBilled: 0, unexplainedExpected: 0, unexplainedUnpriced: 0,
+    notRatedBilled: 0,
+  }
+  for (const i of invoices) {
+    const s = i.report.summary
+    t.lines += s.lines
+    t.contract += s.contract
+    t.off += s.off_contract
+    t.unexplained += s.unexplained
+    t.notRated += s.not_rated
+    t.billed += Number(s.billed)
+    t.expected += Number(s.expected)
+    t.over += Number(s.over)
+    for (const l of i.report.lines) {
+      if (l[7] === 'unexplained') {
+        t.unexplainedBilled += Number(l[5])
+        if (l[6] === null) t.unexplainedUnpriced++
+        else t.unexplainedExpected += Number(l[6])
+      } else if (l[7] === 'not_rated') t.notRatedBilled += Number(l[5])
+    }
+  }
+  return t
+}
+
+/** True only when every line was billed under the order form. */
+export const allMatch = (invoices: CheckedInvoice[]) => invoices.every((i) => i.report.summary.contract === i.report.summary.lines)
+
+/** What the check found, in sentences: lines billed under another rule, lines no rule reproduces, lines with no usage. */
+export function summaryText(invoices: CheckedInvoice[], cur = 'USD') {
+  const t = totals(invoices)
+  const out: string[] = []
+  if (allMatch(invoices)) out.push(t.lines === 1 ? 'The one line matches the order form.' : `All ${count(t.lines)} lines match the order form.`)
+  else if (t.off > 0) out.push(`${count(t.off)} of ${count(t.lines)} lines ${t.off === 1 ? 'was' : 'were'} billed under a different rule: ${versus(t.over, cur)}.`)
+  else out.push(`${count(t.contract)} of ${count(t.lines)} lines match the order form.`)
+  if (t.unexplained > 0) {
+    const what = t.unexplained === 1 ? 'one charge' : `${count(t.unexplained)} charges`
+    out.push(t.unexplainedUnpriced > 0
+      ? `We couldn't explain ${what}, billed at ${money(t.unexplainedBilled, cur)}.`
+      : `We couldn't explain ${what}. The invoice shows ${money(t.unexplainedBilled, cur)} and the order form gives ${money(t.unexplainedExpected, cur)}.`)
+  }
+  if (t.notRated > 0) {
+    out.push(t.notRated === 1
+      ? `One line bills ${money(t.notRatedBilled, cur)} with no usage quantity, so no rule can price it.`
+      : `${count(t.notRated)} lines bill ${money(t.notRatedBilled, cur)} with no usage quantity, so no rule can price them.`)
+  }
+  return out.join(' ')
+}
+
+/** One invoice in a list: its line count and what did not match. */
+export function invoiceSummary(s: Report['summary'], cur = 'USD') {
+  const parts = [
+    s.off_contract > 0 && `${count(s.off_contract)} billed under a different rule (${money(Number(s.over), cur)})`,
+    s.unexplained > 0 && `${count(s.unexplained)} not reproduced`,
+    s.not_rated > 0 && `${count(s.not_rated)} with no usage`,
+  ].filter(Boolean)
+  return `${count(s.lines)} ${s.lines === 1 ? 'line' : 'lines'}, ${parts.length ? parts.join(', ') : 'all match'}`
 }

@@ -41,7 +41,7 @@ export function TryFile() {
       <h2>Invoice lines</h2>
       {problems.length > 0
         ? <p className="muted">Finish the terms above first.</p>
-        : <InvoiceImport terms={terms} action="Check the invoice" busy={busy} onReady={run} />}
+        : <InvoiceImport terms={terms} action="Check the invoice" busy={busy} onReady={run} onPick={() => setChecked(null)} />}
       {error && <p className="error">{error}</p>}
 
       {checked && (

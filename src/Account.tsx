@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { backend, checkTerms, count, EMPTY_TERMS, money, type CheckedInvoice, type InvoiceLine, type Report, type Terms } from './lib/app'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { backend, checkTerms, EMPTY_TERMS, invoiceSummary, money, type CheckedInvoice, type InvoiceLine, type Report, type Terms } from './lib/app'
 import { buildRequest, type Snapshot } from './lib/request'
 import { InvoiceImport, type Imported } from './InvoiceImport'
 import { ReportView } from './Report'
@@ -171,26 +171,41 @@ function ContractPage({ id }: { id: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [openRequest, setOpenRequest] = useState<RequestRow | null>(null)
+  // True from a change until the contract, its invoices and their reports are read again; a
+  // request is built only from reports that match the saved terms and invoices.
+  const [loading, setLoading] = useState(true)
+  const loads = useRef(0)
 
   const load = useCallback(async () => {
-    const [c, i, r] = await Promise.all([
-      backend.from('contracts').select('id, vendor, name, terms, source, file_name, created_at').eq('id', id).maybeSingle(),
-      backend.from('invoices').select('id, invoice_number, file_name, created_at').eq('contract_id', id).order('invoice_date', { ascending: true }).order('created_at', { ascending: true }),
-      backend.from('requests').select('id, share_token, created_at, snapshot').eq('contract_id', id).order('created_at', { ascending: false }),
-    ])
-    const err = [c, i, r].find((x) => x.error)?.error
-    if (err) { setError(err.message); return }
-    setContract(c.data as ContractRow | null)
-    setInvoices(i.data as InvoiceRow[])
-    setRequests(r.data as RequestRow[])
-    const reports = await Promise.all((i.data as InvoiceRow[]).map(async (inv) => {
-      const { data, error } = await backend.rpc('invoice_report', { p_invoice: inv.id })
-      if (error) throw new Error(error.message)
-      return { number: inv.invoice_number, fileName: inv.file_name ?? '', report: data as Report }
-    }))
-    setChecked(reports)
+    const n = ++loads.current
+    try {
+      const [c, i, r] = await Promise.all([
+        backend.from('contracts').select('id, vendor, name, terms, source, file_name, created_at').eq('id', id).maybeSingle(),
+        backend.from('invoices').select('id, invoice_number, file_name, created_at').eq('contract_id', id).order('invoice_date', { ascending: true }).order('created_at', { ascending: true }),
+        backend.from('requests').select('id, share_token, created_at, snapshot').eq('contract_id', id).order('created_at', { ascending: false }),
+      ])
+      const err = [c, i, r].find((x) => x.error)?.error
+      if (err) throw new Error(err.message)
+      const reports = await Promise.all((i.data as InvoiceRow[]).map(async (inv) => {
+        const { data, error } = await backend.rpc('invoice_report', { p_invoice: inv.id })
+        if (error) throw new Error(error.message)
+        return { number: inv.invoice_number, fileName: inv.file_name ?? '', report: data as Report }
+      }))
+      if (n !== loads.current) return
+      setContract(c.data as ContractRow | null)
+      setInvoices(i.data as InvoiceRow[])
+      setRequests(r.data as RequestRow[])
+      setChecked(reports)
+    } catch (e) {
+      if (n !== loads.current) return
+      setChecked(null)
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (n === loads.current) setLoading(false)
+    }
   }, [id])
-  useEffect(() => { load().catch((e) => setError(String(e))) }, [load])
+  useEffect(() => { load() }, [load])
+  const reload = () => { setLoading(true); load() }
 
   async function addInvoice(x: Imported) {
     setBusy(true)
@@ -200,31 +215,31 @@ function ContractPage({ id }: { id: string }) {
     setBusy(false)
     if (error) { setError(error.code === '23505' ? `Invoice ${x.invoiceNumber} is already saved for this contract.` : error.message); return }
     setAdding(false)
-    load()
+    reload()
   }
 
   async function removeInvoice(inv: InvoiceRow) {
     if (!confirm(`Remove invoice ${inv.invoice_number}?`)) return
     const { error } = await backend.from('invoices').delete().eq('id', inv.id)
     if (error) setError(error.message)
-    else load()
+    else reload()
   }
 
   async function createRequest() {
-    if (!contract || !checked) return
+    if (!contract || !checked || loading) return
     const snapshot = buildRequest({ ...contract.terms, vendor: contract.vendor, name: contract.name }, checked, null)
     if (!snapshot) return
     const { data, error } = await backend.from('requests').insert({ contract_id: id, snapshot }).select('id, share_token, created_at, snapshot').single()
     if (error) { setError(error.message); return }
     setOpenRequest(data as RequestRow)
-    load()
+    reload()
   }
 
   async function removeRequest(r: RequestRow) {
     if (!confirm('Remove this request? Its link will stop working.')) return
     const { error } = await backend.from('requests').delete().eq('id', r.id)
     if (error) setError(error.message)
-    else { if (openRequest?.id === r.id) setOpenRequest(null); load() }
+    else { if (openRequest?.id === r.id) setOpenRequest(null); reload() }
   }
 
   if (error && !contract) return <main><p className="error">{error}</p></main>
@@ -242,7 +257,7 @@ function ContractPage({ id }: { id: string }) {
         <h2>Terms</h2>
         <button type="button" className="link" onClick={() => setEditing(!editing)}>{editing ? 'Cancel' : 'Edit the terms'}</button>
       </div>
-      {editing ? <ContractForm existing={contract} onSaved={() => { setEditing(false); load() }} /> : <TermsTable terms={terms} />}
+      {editing ? <ContractForm existing={contract} onSaved={() => { setEditing(false); reload() }} /> : <TermsTable terms={terms} />}
 
       <div className="section-head">
         <h2>Invoices</h2>
@@ -257,7 +272,7 @@ function ContractPage({ id }: { id: string }) {
             return (
               <li key={inv.id}>
                 <span>{inv.invoice_number}</span>
-                {r && <span className="muted"> · {count(r.summary.lines)} lines{r.summary.off_contract > 0 ? `, ${count(r.summary.off_contract)} billed under a different rule (${money(Number(r.summary.over), terms.currency)})` : ', all match'}</span>}
+                {r && <span className="muted"> · {invoiceSummary(r.summary, terms.currency)}</span>}
                 {' '}<button type="button" className="link quiet" onClick={() => removeInvoice(inv)}>Remove</button>
               </li>
             )
@@ -274,7 +289,7 @@ function ContractPage({ id }: { id: string }) {
 
       <div className="section-head">
         <h2>Correction requests</h2>
-        {off > 0 && <button type="button" className="link" onClick={createRequest}>Create a request from these findings</button>}
+        {off > 0 && <button type="button" className="link" disabled={loading} onClick={createRequest}>{loading ? 'Checking the invoices…' : 'Create a request from these findings'}</button>}
       </div>
       {requests.length === 0 ? <p className="muted">{off > 0 ? 'None yet. A request freezes the findings above into a letter and a read-only link for the vendor.' : 'Nothing to request.'}</p> : (
         <ul className="plain">

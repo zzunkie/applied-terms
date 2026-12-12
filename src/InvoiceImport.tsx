@@ -6,7 +6,7 @@ export type Imported = { fileName: string; invoiceNumber: string; lines: Invoice
 const SKIP = '\u0000skip'
 
 /** Reads a line-item CSV in the browser, matches its columns and product names to the contract. */
-export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; action: string; busy?: boolean; onReady: (x: Imported) => void }) {
+export function InvoiceImport({ terms, action, busy, onReady, onPick }: { terms: Terms; action: string; busy?: boolean; onReady: (x: Imported) => void; onPick?: () => void }) {
   const [file, setFile] = useState<{ name: string; rows: string[][] } | null>(null)
   const [cols, setCols] = useState<Partial<Record<Field, number>>>({})
   const [names, setNames] = useState<Record<string, string>>({})
@@ -16,6 +16,7 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
   async function pick(f: File | undefined) {
     setError(null)
     if (!f) return
+    onPick?.()
     if (f.size > 20 * 1024 * 1024) { setError('That file is larger than 20 MB.'); return }
     const rows = parseCsv(await f.text())
     if (rows.length < 2) { setError('That file has no lines.'); return }
@@ -34,8 +35,10 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
   const unknown = read ? read.products.filter((p) => !known.includes(p)) : []
   const target = (p: string) => (known.includes(p) ? p : names[p] ?? SKIP)
 
+  const mixed = read && read.invoiceNumbers.length > 1 ? read.invoiceNumbers : null
+
   function submit() {
-    if (!read || !file) return
+    if (!read || !file || mixed) return
     const lines = read.lines.filter((l) => target(l.product) !== SKIP).map((l) => ({ ...l, product: target(l.product) }))
     if (lines.length === 0) { setError('No lines match a product in the contract. Match the product names above.'); return }
     if (lines.length > 20000) { setError('The app checks up to 20,000 lines per invoice.'); return }
@@ -64,7 +67,9 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
           </div>
           {read && (
             <>
-              {read.skipped > 0 && <p className="muted">{count(read.skipped)} rows have no date, product, quantity or amount and are left out.</p>}
+              {read.skipped > 0 && <p className="muted">{count(read.skipped)} {read.skipped === 1 ? 'row has' : 'rows have'} no date, product, quantity or amount and {read.skipped === 1 ? 'is' : 'are'} left out.</p>}
+              {read.renumbered && <p className="muted">Some line numbers in this file repeat or are missing, so lines are numbered in file order, starting at 1 below the header.</p>}
+              {mixed && <p className="error">This file holds {count(mixed.length)} invoices ({mixed.slice(0, 3).join(', ')}{mixed.length > 3 ? ', …' : ''}). Export one invoice per file, or choose another invoice number column.</p>}
               {unknown.length > 0 && (
                 <div className="names">
                   <p>These product names are not in the contract. Match each one, or leave it out:</p>
@@ -81,7 +86,7 @@ export function InvoiceImport({ terms, action, busy, onReady }: { terms: Terms; 
               {cols.invoice === undefined && (
                 <label className="inline">Invoice number<input value={number} onChange={(e) => setNumber(e.target.value)} placeholder={file.name.replace(/\.csv$/i, '')} /></label>
               )}
-              <p><button type="button" className="button" disabled={busy} onClick={submit}>{action}</button></p>
+              <p><button type="button" className="button" disabled={busy || !!mixed} onClick={submit}>{action}</button></p>
             </>
           )}
         </>

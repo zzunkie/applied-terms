@@ -230,7 +230,7 @@ async function randomCheck(n) {
   const SCOPES = ['all_regions', 'per_region', 'per_day'], MODES = ['graduated', 'volume'], DISCOUNTS = [0, 5, 10, 15, 20, 25, 30]
   const REGIONS = ['us-east', 'us-west', 'eu-west', 'eu-central', 'ap-south', 'ap-northeast', 'sa-east', 'ca-central']
   const sum = (xs) => xs.reduce((a, b) => a + b, 0)
-  const t = { months: 0, planted: 0, visible: 0, lines: 0, off: 0, exact: 0, alias: 0, missed: 0, clean: 0, falseFlags: 0, minimums: 0, minimumOk: 0, ms: [] }
+  const t = { months: 0, planted: 0, visible: 0, lines: 0, off: 0, exact: 0, alias: 0, missed: 0, clean: 0, falseFlags: 0, minimums: 0, minimumOk: 0, priceDiff: 0, ms: [] }
   for (let run = 1; run <= n; run++) {
     const month = 1 + Math.floor(rand() * 12), days = new Date(Date.UTC(2026, month, 0)).getUTCDate()
     const regs = REGIONS.slice(0, 1 + Math.floor(rand() * 8)).map((r) => [r, 0.3 + rand()])
@@ -306,7 +306,7 @@ async function randomCheck(n) {
         continue
       }
       const i = line - 1; t.lines++
-      if (Math.abs(Number(expected) - contract[i]) > 0.001) { t.priceDiff = (t.priceDiff ?? 0) + 1; if (t.priceDiff <= 3) console.log(`   run ${run} line ${line} order form price`, { sql: expected, here: contract[i], qty: lines[i].qty, terms: JSON.stringify(terms.products.find((x) => x.name === lines[i].product)), scope, mode, discount }) }
+      if (Math.abs(Number(expected) - contract[i]) > 0.001) { t.priceDiff++; bad++; if (t.priceDiff <= 3) console.log(`   run ${run} line ${line} order form price`, { sql: expected, here: contract[i], qty: lines[i].qty, terms: JSON.stringify(terms.products.find((x) => x.name === lines[i].product)), scope, mode, discount }) }
       if (Math.abs(billed[i] - contract[i]) > 0.001) {
         visible = true; t.off++
         const r = billedRule(lines[i])
@@ -324,7 +324,7 @@ async function randomCheck(n) {
   t.ms.sort((a, b) => a - b)
   console.log(`${t.months} random months, ${t.planted} with a planted mistake (${t.visible} that changed at least one amount)`)
   console.log(`${t.lines} usage lines: ${t.off} billed differently from the order form, ${t.exact} attributed to the planted rule, ${t.alias} to another rule with the same cents, ${t.missed} missed`)
-  console.log(`${t.clean} lines billed as the order form says: ${t.falseFlags} flagged`)
+  console.log(`${t.clean} lines billed as the order form says: ${t.falseFlags} flagged; ${t.priceDiff} order form amounts differ from this script's`)
   console.log(`${t.minimums} minimum shortfall lines: ${t.minimumOk} read correctly`)
   console.log(`check_invoice: median ${t.ms[t.ms.length >> 1]} ms, slowest ${t.ms[t.ms.length - 1]} ms`)
 }

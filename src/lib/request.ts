@@ -48,7 +48,7 @@ const round2 = (x: number) => Math.round(x * 100) / 100
 export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer: string | null): Snapshot | null {
   const contract = { scope: terms.tier_scope, mode: terms.tier_mode ?? 'graduated', discount: Number(terms.discount_pct) }
   const byRule = new Map<string, RequestItem>()
-  let lines: RequestLine[] = []
+  const lines: RequestLine[] = []
   const ruleKey = (r: Rule) => `${r.scope}|${r.mode ?? 'graduated'}|${Number(r.discount)}`
   const keyOf = (product: string, scope: Scope, mode: Mode, disc: number) => `${ruleKey(contractRule(terms, product))}>${ruleKey({ scope, mode, discount: disc })}`
   for (const inv of invoices) {
@@ -73,17 +73,15 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
       byRule.set(key, item)
     }
   }
-  // Only rules that billed more than the order form are worth a request.
+  // Every rule and shortfall billed differently goes in, below the order form as well as above,
+  // so an overcharge on usage offset by a smaller shortfall line nets out as it does on the invoice.
   const items = [...byRule.values()]
     .map((i) => ({ ...i, billed: round2(i.billed), expected: round2(i.expected), over: round2(i.over) }))
-    .filter((i) => i.over > 0)
     .sort((a, b) => a.first_date.localeCompare(b.first_date))
-  const kept = new Set(items.flatMap((i) => i.products.map((p) => keyOf(p, i.scope, i.mode ?? 'graduated', i.discount))))
-  lines = lines.filter((l) => kept.has(keyOf(l[3], l[8]!, l[10] ?? 'graduated', l[9]!)))
   const minimums: MinimumItem[] = []
   for (const inv of invoices) for (const m of inv.report.minimums ?? []) {
     const over = round2(Number(m.billed) - Number(m.expected))
-    if (m.basis === m.contract_basis || over <= 0) continue
+    if (m.basis === m.contract_basis || over === 0) continue
     minimums.push({
       invoice: inv.number, line: m.line, month: m.month, basis: m.basis, contract_basis: m.contract_basis, monthly: Number(m.monthly),
       billed: Number(m.billed), expected: Number(m.expected), over, usage: m.basis ? usageOn(m, m.basis) : 0, contract_usage: usageOn(m, m.contract_basis),
@@ -93,7 +91,8 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
   }
   if (lines.length === 0) return null
   lines.sort((a, b) => a[2].localeCompare(b[2]) || a[0].localeCompare(b[0]) || a[1] - b[1])
-  const total = round2(items.reduce((s, i) => s + i.over, 0) + minimums.reduce((s, m) => s + m.over, 0))
+  // The sum of the listed lines' differences, as the downloaded CSV adds them up.
+  const total = round2(lines.reduce((s, l) => s + l[6] - l[7], 0))
   const cur = terms.currency || 'USD'
   const checked = invoices.map((i) => i.number)
 
@@ -131,9 +130,16 @@ export function buildRequest(terms: Terms, invoices: CheckedInvoice[], customer:
     '',
     ...bullets.sort((a, b) => a[0].localeCompare(b[0])).map(([, text]) => text),
     '',
-    `The total difference is ${money(total, cur)}. Each affected line, with the amount billed and the amount under the order form, is listed at the link below.`,
+    `${total > 0
+      ? `The total difference is ${money(total, cur)} above the order form.`
+      : total < 0
+        ? `Taken together, these lines come to ${money(-total, cur)} below the order form.`
+        : 'Taken together, these differences cancel out, so the total billed matches the order form.'} ` +
+      'Each affected line, with the amount billed and the amount under the order form, is listed at the link below.',
     '',
-    `Please confirm, and issue a credit or corrected invoices for ${money(total, cur)}. Please also let us know when future invoices will be rated under the order form.`,
+    total > 0
+      ? `Please confirm, and issue a credit or corrected invoices for ${money(total, cur)}. Please also let us know when future invoices will be rated under the order form.`
+      : 'Please confirm how these lines were rated, and let us know when future invoices will be rated under the order form.',
     '',
     customer ? `Thank you,\n${customer}` : 'Thank you,',
   ].join('\n')
