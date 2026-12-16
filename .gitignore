@@ -31,3 +31,6 @@ scripts/answer-key.json
 # local environment files
 .env
 .env.*
+
+# The bundled /api server (scripts/build-server.mjs)
+.server

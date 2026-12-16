@@ -109,7 +109,7 @@ function ContractForm({ existing, onSaved }: { existing?: ContractRow; onSaved?:
     if (!file) return
     setError(null)
     if (file.size > 3 * 1024 * 1024) { setError('The PDF is larger than 3 MB.'); return }
-    setBusy('Reading the order form…')
+    setBusy('Reading the order form. This takes up to a minute…')
     try {
       const out = await readOrderForm(file)
       setDraft(out.terms)
@@ -151,7 +151,12 @@ function ContractForm({ existing, onSaved }: { existing?: ContractRow; onSaved?:
       {evidence.length > 0 && (
         <details className="evidence" open>
           <summary>Where each value came from</summary>
-          <ul>{evidence.map((e, i) => <li key={i}><span className="label">{e.field}:</span> <q>{e.quote}</q></li>)}</ul>
+          <ul>{evidence.map((e, i) => (
+            <li key={i}>
+              <span className="label">{e.field}:</span> <q>{e.quote}</q>
+              {e.found === false && <span className="error"> Check this value: the PDF doesn't state it in these words.</span>}
+            </li>
+          ))}</ul>
         </details>
       )}
       <TermsEditor value={draft} onChange={setDraft} />

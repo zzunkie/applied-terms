@@ -21,8 +21,9 @@ rating logic in a spreadsheet with running totals, which is rarely done for a mo
 
 1. Upload the order form PDF. Amazon Nova 2 Lite, through Amazon Bedrock,
    reads the discount, the tier table, how tier volume is counted, how tier prices apply and
-   any monthly minimum. Each value appears next to the sentence it came from, and the user
-   reviews the table before saving it.
+   any monthly minimum. Each value appears next to the sentence it came from, a quote whose
+   words or value are not in the PDF's text is marked for checking, and the user reviews the
+   table before saving it.
 2. Upload the vendor's line-item CSV. Columns are matched by header name, and each match can
    be changed.
 3. One SQL function, `check_invoice`, prices every line under the order form and
@@ -86,7 +87,7 @@ could be reported.
 flowchart LR
   B[Browser: Vite + React] -->|Data API, publishable key| P[(Amplify Postgres:<br/>tables with row level security,<br/>check_invoice)]
   B -->|POST /api/extract-terms| N[Node.js server on Amplify]
-  N -->|Converse API, PDF document + tool schema| BR[Amazon Bedrock:<br/>Nova 2 Lite]
+  N -->|Converse API, PDF document + its text + tool schema| BR[Amazon Bedrock:<br/>Nova 2 Lite]
   N -->|logs the call as the user| P
 ```
 
@@ -99,9 +100,15 @@ flowchart LR
   own invoice" call it without signing in. A vendor opens a request through
   `shared_request(token)`, which returns the saved snapshot for that token.
 - Amazon Bedrock is connected as an Amplify integration pinned to the Nova 2 Lite global
-  inference profile. The server sends the PDF as a document block and forces a tool call
-  whose schema asks for the quoted sentence before each value. `shared/terms.mjs` validates
-  the result. A database trigger caps reads at 10 a day per user.
+  inference profile. `server/order-form.mjs` sends the PDF as a document block together with
+  its text layer (read with unpdf), and asks for a tool call whose schema asks for the quoted
+  sentence before each value. The first try uses Nova 2 extended thinking at low effort, which
+  lines prices up with the right column of a wide price table; if it fails or takes longer
+  than 38 seconds, a second try answers directly. Each quote is then looked up in the PDF's
+  text, a PDF without text or an answer whose price rows are not in it is refused, and
+  `shared/terms.mjs` validates the result. A database trigger caps reads at 10 a day per user.
+  The server is bundled with esbuild (`scripts/build-server.mjs`) before the adapter packages
+  it.
 - The app was built with the AWS Amplify skill from the AWS Agent Toolkit. How the skill
   shaped the code is in [docs/amplify-skill.md](docs/amplify-skill.md).
 
@@ -140,8 +147,9 @@ Everything except reading a PDF works without it.
 ## Cost
 
 The app runs on the AWS Amplify Basic plan (the Amplify free tier), which has no charge
-within its limits. Reading one order form costs about $0.002 in Bedrock tokens (2,300 input
-and 563 output tokens for the sample). All AWS usage on the account through December 10,
+within its limits. Reading one order form costs about $0.008 in Bedrock tokens (2,874 input
+and about 2,740 output tokens for the sample, most of them thinking) and takes about 20
+seconds. All AWS usage on the account through December 10,
 mostly model trials while building, came to $0.15 and was covered by AWS Free Tier credits.
 
 ## License

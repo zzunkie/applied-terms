@@ -1,7 +1,8 @@
 import { Fragment } from 'react'
 import { BASES, cap, checkTerms, count, longDate, MEASURE_TEXT, MODES, money, pct, SCOPES, type Basis, type Mode, type Scope, type Terms } from './lib/app'
 
-export type Evidence = { field: string; quote: string }
+/** found: false when the quote isn't in the PDF's text or doesn't state the value read from it. */
+export type Evidence = { field: string; quote: string; found?: boolean }
 
 function tierLabel(t: { from: number; to: number | null }, only: boolean) {
   if (only && t.from === 0 && t.to === null) return 'All usage'

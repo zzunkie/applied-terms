@@ -6,9 +6,10 @@
   },
   "deploy": {
     "install": "npm ci",
-    // The Node.js adapter runs `npm run build` (the Vite site in dist), then packages
-    // server/index.mjs to answer /api; everything else is served from dist.
-    "build": "npx @aws-amplifygen3/adapter-nodejs build --entrypoint server/index.mjs --route /api --static-dir dist",
+    // scripts/build-server.mjs bundles server/index.mjs into .server/index.mjs; the Node.js
+    // adapter runs `npm run build` (the Vite site in dist), then packages the bundle to answer
+    // /api; everything else is served from dist.
+    "build": "node scripts/build-server.mjs && npx @aws-amplifygen3/adapter-nodejs build --entrypoint .server/index.mjs --route /api --static-dir dist",
     "output_directory": ".amplify"
   },
   "backend": {
