@@ -68,9 +68,13 @@ Data API, integrations and deployed-backend troubleshooting.
   target ARN cannot be edited after it is connected.
 - The server logs each call as the signed-in user, so row level security and a trigger
   enforce the 10-a-day cap; a signed-out request gets 401 and the 11th gets 429.
-- Server code has a 60-second limit on Amplify, so the model calls stop at 54 seconds. The
-  first read thinks before it answers and takes about 40 seconds on a wide price table; a
-  direct read follows only when the first one fails with 20 seconds still left.
+- Server code has a 60-second limit on Amplify, but a request that has sent nothing for 25
+  seconds gets a 504 Gateway Timeout. On the preview environment, a route that waited 20
+  seconds answered, and waits of 28, 35 and 50 seconds were all cut off at 25. The read route
+  therefore sends its headers and a space at once and a space every 5 seconds; with that,
+  waits of 40 and 55 seconds answered and one of 65 seconds stopped at 60. The model calls
+  stop at 52 seconds. The first read thinks before it answers and takes about 40 seconds on a
+  wide price table; a direct read follows only when the first one fails with 20 seconds left.
 
 ### Client
 

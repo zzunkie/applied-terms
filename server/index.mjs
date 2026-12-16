@@ -9,6 +9,11 @@
 // or an answer whose price rows are not in the PDF, is refused. The user reviews and edits the
 // table before anything is saved.
 //
+// A wide price list takes the model about 40 seconds, and the platform ends a request with a 504
+// when it has sent nothing for 25 seconds. So once the caller is checked, the response starts
+// with status 200 and a space every 5 seconds (JSON allows leading whitespace), and a later
+// refusal comes as { error } in the body.
+//
 // Who may call it is decided by the database: the call first logs a row in `extractions`
 // as the caller, which fails without a valid session (401) and, by the insert policy, after
 // the day's cap (429). Nothing else is stored.
@@ -24,8 +29,10 @@ const MAX_BYTES = 3 * 1024 * 1024
 const modelId = process.env.BEDROCK_MODEL_ID ?? process.env.AI_MODEL_ID
 const bedrock = new BedrockRuntimeClient({ region: process.env.BEDROCK_REGION ?? process.env.AWS_REGION })
 
+const HEADERS = { 'content-type': 'application/json', 'cache-control': 'no-store' }
+
 function send(res, status, body) {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  if (!res.headersSent) res.writeHead(status, HEADERS)
   res.end(JSON.stringify(body))
 }
 
@@ -56,12 +63,20 @@ async function extractTerms(req, res) {
 
   const text = await pdfText(pdf).catch(() => '')
   if (!/[a-z0-9]/i.test(text)) return send(res, 422, { error: 'This PDF has no text to check the terms against. If it is a scan, enter the terms by hand.' })
-  const { input, usage } = await askModel(bedrock, modelId, pdf, text)
-  if (!input) return send(res, 502, { error: "The order form couldn't be read. Enter the terms by hand." })
-  const quotes = evidence(input, text)
-  if (!quotes.some((e) => e.product && e.found)) return send(res, 422, { error: "The prices read from this PDF aren't in its text. Enter the terms by hand." })
-  const { terms, problems } = toTerms(input)
-  send(res, 200, { terms, problems, evidence: quotes.map(({ product: _p, ...e }) => e), usage })
+
+  res.writeHead(200, HEADERS)
+  res.write(' ')
+  const beat = setInterval(() => res.write(' '), 5000)
+  try {
+    const { input, usage } = await askModel(bedrock, modelId, pdf, text)
+    if (!input) return send(res, 502, { error: "The order form couldn't be read. Enter the terms by hand." })
+    const quotes = evidence(input, text)
+    if (!quotes.some((e) => e.product && e.found)) return send(res, 422, { error: "The prices read from this PDF aren't in its text. Enter the terms by hand." })
+    const { terms, problems } = toTerms(input)
+    send(res, 200, { terms, problems, evidence: quotes.map(({ product: _p, ...e }) => e), usage })
+  } finally {
+    clearInterval(beat)
+  }
 }
 
 createServer(async (req, res) => {

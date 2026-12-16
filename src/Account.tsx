@@ -93,8 +93,10 @@ async function readOrderForm(file: File): Promise<{ terms: Terms; problems: stri
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/pdf', 'x-file-name': file.name.replace(/[^\x20-\x7e]/g, '_').slice(0, 200) },
     body: file,
   })
+  // Once the model is reading, the server has already answered 200, so a refusal arrives as an
+  // error in the body, and a request cut off at the time limit as a body that isn't JSON.
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error ?? `The order form couldn't be read (${res.status}).`)
+  if (!res.ok || !body.terms) throw new Error(body.error ?? "The order form couldn't be read. Enter the terms by hand.")
   return body
 }
 

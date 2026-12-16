@@ -104,8 +104,9 @@ flowchart LR
   its text layer (read with unpdf), and asks for a tool call whose schema asks for the quoted
   sentence before each value. The first try uses Nova 2 extended thinking at low effort, which
   lines prices up with the right column of a wide price table (about 40 seconds for one). If
-  it fails quickly, a second try answers directly; both stop at 54 seconds, inside the
-  60-second limit of server code on Amplify. Each quote is then looked up in the PDF's
+  it fails quickly, a second try answers directly; both stop at 52 seconds, inside the
+  60-second function limit. The platform ends a request that has sent nothing for 25 seconds,
+  so the route answers 200 at once and sends a space every 5 seconds until the JSON is ready. Each quote is then looked up in the PDF's
   text, a PDF without text or an answer whose price rows are not in it is refused, and
   `shared/terms.mjs` validates the result. A database trigger caps reads at 10 a day per user.
   The server is bundled with esbuild (`scripts/build-server.mjs`) before the adapter packages

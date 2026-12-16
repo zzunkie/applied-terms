@@ -73,11 +73,11 @@ export async function pdfText(bytes) {
  * effort), which lines prices up with the right column of a wide table; a wide price list takes
  * it about 45 seconds. If that try fails or returns a malformed tool call with `retryMs` still
  * left, a second try answers directly with greedy decoding. Both stop at `budgetMs`, so the
- * request stays inside the 60-second limit; a first try cut off at the budget gets no second
+ * request stays inside the 60-second function limit; a first try cut off at the budget gets no second
  * try, because a direct read of a wide table can place prices in the wrong column.
  * @returns {Promise<{input: any, usage: {inputTokens: number, outputTokens: number}, attempts: any[]}>}
  */
-export async function askModel(bedrock, modelId, pdf, text, { budgetMs = 54000, retryMs = 20000 } = {}) {
+export async function askModel(bedrock, modelId, pdf, text, { budgetMs = 52000, retryMs = 20000 } = {}) {
   const end = Date.now() + budgetMs
   const content = [{ document: { format: 'pdf', name: 'order-form', source: { bytes: pdf } } }, { text: PROMPT }]
   if (text.trim()) content.push({ text: `The document's text layer, for reading table rows and copying quotes:\n${text}` })
