@@ -68,8 +68,9 @@ Data API, integrations and deployed-backend troubleshooting.
   target ARN cannot be edited after it is connected.
 - The server logs each call as the signed-in user, so row level security and a trigger
   enforce the 10-a-day cap; a signed-out request gets 401 and the 11th gets 429.
-- Server code has a 60-second limit on Amplify, so the first read, which thinks before it
-  answers, is cut off at 38 seconds and a direct read takes over.
+- Server code has a 60-second limit on Amplify, so the model calls stop at 54 seconds. The
+  first read thinks before it answers and takes about 40 seconds on a wide price table; a
+  direct read follows only when the first one fails with 20 seconds still left.
 
 ### Client
 

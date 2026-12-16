@@ -103,8 +103,9 @@ flowchart LR
   inference profile. `server/order-form.mjs` sends the PDF as a document block together with
   its text layer (read with unpdf), and asks for a tool call whose schema asks for the quoted
   sentence before each value. The first try uses Nova 2 extended thinking at low effort, which
-  lines prices up with the right column of a wide price table; if it fails or takes longer
-  than 38 seconds, a second try answers directly. Each quote is then looked up in the PDF's
+  lines prices up with the right column of a wide price table (about 40 seconds for one). If
+  it fails quickly, a second try answers directly; both stop at 54 seconds, inside the
+  60-second limit of server code on Amplify. Each quote is then looked up in the PDF's
   text, a PDF without text or an answer whose price rows are not in it is refused, and
   `shared/terms.mjs` validates the result. A database trigger caps reads at 10 a day per user.
   The server is bundled with esbuild (`scripts/build-server.mjs`) before the adapter packages

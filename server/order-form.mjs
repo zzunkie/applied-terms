@@ -70,17 +70,20 @@ export async function pdfText(bytes) {
 /**
  * Asks the model for the terms, with the PDF's text layer next to the document so table rows can
  * be read cell by cell. The first try thinks before answering (Nova 2 extended thinking, low
- * effort), which lines prices up with the right column of a wide table. If that try fails,
- * returns a malformed tool call, or runs past `firstTryMs`, a second try answers directly with
- * greedy decoding, which is quicker, so the request stays inside the 60-second limit.
+ * effort), which lines prices up with the right column of a wide table; a wide price list takes
+ * it about 45 seconds. If that try fails or returns a malformed tool call with `retryMs` still
+ * left, a second try answers directly with greedy decoding. Both stop at `budgetMs`, so the
+ * request stays inside the 60-second limit; a first try cut off at the budget gets no second
+ * try, because a direct read of a wide table can place prices in the wrong column.
  * @returns {Promise<{input: any, usage: {inputTokens: number, outputTokens: number}, attempts: any[]}>}
  */
-export async function askModel(bedrock, modelId, pdf, text, { firstTryMs = 38000 } = {}) {
+export async function askModel(bedrock, modelId, pdf, text, { budgetMs = 54000, retryMs = 20000 } = {}) {
+  const end = Date.now() + budgetMs
   const content = [{ document: { format: 'pdf', name: 'order-form', source: { bytes: pdf } } }, { text: PROMPT }]
   if (text.trim()) content.push({ text: `The document's text layer, for reading table rows and copying quotes:\n${text}` })
   const base = { modelId, messages: [{ role: 'user', content }] }
   const tries = [
-    { ms: firstTryMs, request: { ...base, toolConfig: { tools: [{ toolSpec: TOOL }], toolChoice: { auto: {} } }, inferenceConfig: { maxTokens: 8000 },
+    { request: { ...base, toolConfig: { tools: [{ toolSpec: TOOL }], toolChoice: { auto: {} } }, inferenceConfig: { maxTokens: 8000 },
       additionalModelRequestFields: { reasoningConfig: { type: 'enabled', maxReasoningEffort: 'low' } } } },
     // Greedy decoding, as Amazon Nova's tool use guidance recommends.
     { request: { ...base, toolConfig: { tools: [{ toolSpec: TOOL }], toolChoice: { tool: { name: TOOL.name } } }, inferenceConfig: { maxTokens: 3000, temperature: 0 },
@@ -88,10 +91,12 @@ export async function askModel(bedrock, modelId, pdf, text, { firstTryMs = 38000
   ]
   const usage = { inputTokens: 0, outputTokens: 0 }
   const attempts = []
-  for (const { ms, request } of tries) {
+  for (const [i, { request }] of tries.entries()) {
+    const left = end - Date.now()
+    if (i > 0 && left < retryMs) break
     let out
     try {
-      out = await bedrock.send(new ConverseCommand(request), ms ? { abortSignal: AbortSignal.timeout(ms) } : {})
+      out = await bedrock.send(new ConverseCommand(request), { abortSignal: AbortSignal.timeout(left) })
     } catch (e) {
       if (!['ModelErrorException', 'AbortError', 'TimeoutError'].includes(e.name)) throw e
       attempts.push({ error: e.name })
