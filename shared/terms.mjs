@@ -47,14 +47,14 @@ export function checkTerms(input) {
     if (!name) problems.push('Every product needs the name used on invoices.')
     if (tiers.length === 0) problems.push(`${label} has no price.`)
     // Tier boundaries as order forms write them: "0 to 2,000,000" then "2,000,001 to
-    // 10,000,000" means the second tier starts once 2,000,000 are used. A tier whose end is
-    // missing ends where the next one starts.
+    // 10,000,000" means the second tier starts once 2,000,000 are used. A missing end before
+    // another tier is reported, not filled in from the next start: on a public price list whose
+    // discounts start after a base-price table, that guess moved a whole tier.
     tiers.forEach((t, i) => {
       if (i === 0) return
       const prev = tiers[i - 1]
       if (prev.to !== null && t.from === prev.to + 1) t.from = prev.to
       else if (t.from > 1 && (t.from - 1) % 100 === 0) t.from -= 1
-      if (prev.to === null) prev.to = t.from
     })
     tiers.forEach((t, i) => {
       const next = tiers[i + 1]
