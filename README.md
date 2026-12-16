@@ -149,9 +149,9 @@ Everything except reading a PDF works without it.
 ## Cost
 
 The app runs on the AWS Amplify Basic plan (the Amplify free tier), which has no charge
-within its limits. Reading one order form costs about $0.008 in Bedrock tokens (2,874 input
-and about 2,740 output tokens for the sample, most of them thinking) and takes about 20
-seconds. All AWS usage on the account through December 10,
+within its limits. Reading the sample order form costs about $0.007 to $0.013 in Bedrock
+tokens (2,874 input and, in four runs, 2,388 to 4,585 output tokens, most of them thinking)
+and takes 19 to 32 seconds. All AWS usage on the account through December 10,
 mostly model trials while building, came to $0.15 and was covered by AWS Free Tier credits.
 
 ## License
