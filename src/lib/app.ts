@@ -279,8 +279,20 @@ export const SAMPLE_INVOICES = ['invoice-2026-01.csv', 'invoice-2026-02.csv', 'i
 
 export type Sample = { terms: Terms & { customer: string; order_form: string }; invoices: CheckedInvoice[] }
 
+const sampleTerms = () => fetch('./sample/terms.json').then((r) => r.json())
+
+/**
+ * The sample with the reports saved by `npm run check-sample -- --save`. A backend nobody has used
+ * for a few minutes sleeps, and its first check takes about 9 seconds, so the sample opens on these
+ * while loadSample checks the invoices again.
+ */
+export async function savedSample(): Promise<Sample> {
+  const [terms, reports] = await Promise.all([sampleTerms(), fetch('./sample/reports.json').then((r) => r.json())])
+  return { terms: { ...terms, name: terms.order_form }, invoices: reports }
+}
+
 export async function loadSample(): Promise<Sample> {
-  const terms = await fetch('./sample/terms.json').then((r) => r.json())
+  const terms = await sampleTerms()
   const invoices = await Promise.all(SAMPLE_INVOICES.map(async (fileName) => {
     const rows = parseCsv(await fetch(`./sample/${fileName}`).then((r) => r.text()))
     const read = readInvoice(rows, guessColumns(rows[0]))

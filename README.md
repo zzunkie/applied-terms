@@ -55,6 +55,12 @@ $9,974.82 above the order form. `scripts/make-sample.mjs` rates the invoices wit
 code and writes the rule behind each line to an answer key; `npm run check-sample` compares
 the SQL check with it line by line.
 
+The page opens on the reports saved in `public/sample/reports.json` and replaces them when its
+own check returns, because the first check after the backend has been idle takes about 9
+seconds. A line above the findings says which of the two is on screen. `npm run check-sample`
+also fails when the saved reports differ from the SQL check; `npm run check-sample -- --save`
+writes them again.
+
 `node scripts/check-cases.mjs --random 1000` goes wider. It draws 1,000 random order forms
 (1 to 3 products with 1 to 4 tiers, each way of counting tier volume, graduated or volume
 pricing, a round discount, and a monthly minimum in about a third of them) with a month of

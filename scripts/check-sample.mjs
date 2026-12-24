@@ -3,15 +3,21 @@
 // make-sample.mjs, which rates the invoices with its own code. A minimum true-up line must be
 // marked 'minimum' with the measure the vendor used.
 //
-// Run with the local stack up: node scripts/check-sample.mjs [http://localhost:3001]
+// The reports must also equal public/sample/reports.json, which the sample page shows until its own
+// check returns. After a change to the SQL or the sample, --save writes that file again.
+//
+// Run with the local stack up: node scripts/check-sample.mjs [--save] [http://localhost:3001]
 
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { isDeepStrictEqual } from 'node:util'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@aws-amplifygen3/backend-client-js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const backend = createClient(process.argv[2] ?? 'http://localhost:3001', 'hpk_v1.local')
+const save = process.argv.includes('--save')
+const url = process.argv.slice(2).find((a) => !a.startsWith('--'))
+const backend = createClient(url ?? 'http://localhost:3001', 'hpk_v1.local')
 
 function parseCsv(text) {
   const rows = []
@@ -38,6 +44,7 @@ function parseCsv(text) {
 const terms = JSON.parse(readFileSync(join(root, 'public/sample/terms.json'), 'utf8'))
 const key = JSON.parse(readFileSync(join(root, 'scripts/answer-key.json'), 'utf8'))
 let bad = 0
+const reports = []
 for (const m of ['01', '02', '03']) {
   const [head, ...rows] = parseCsv(readFileSync(join(root, `public/sample/invoice-2026-${m}.csv`), 'utf8'))
   const col = (n) => head.indexOf(n)
@@ -50,6 +57,7 @@ for (const m of ['01', '02', '03']) {
   if (error) { console.error(m, error); process.exit(1) }
   const ms = Date.now() - t0
   const invoice = `KR-INV-2026-${m}-0147`
+  reports.push({ number: invoice, fileName: `invoice-2026-${m}.csv`, report: data })
   const want = new Map(key.filter((k) => k.invoice === invoice).map((k) => [k.line, k]))
   let mism = 0, expMism = 0
   for (const [line, , , , , , expected, status, scope, disc] of data.lines) {
@@ -75,5 +83,13 @@ for (const m of ['01', '02', '03']) {
   for (const f of data.findings) console.log('  finding', JSON.stringify(f))
   for (const x of data.minimums ?? []) console.log('  minimum', JSON.stringify(x))
   bad += mism + expMism
+}
+const savedFile = join(root, 'public/sample/reports.json')
+if (save && !bad) {
+  writeFileSync(savedFile, JSON.stringify(reports) + '\n')
+  console.log('saved', savedFile)
+} else if (!isDeepStrictEqual(JSON.parse(readFileSync(savedFile, 'utf8')), reports)) {
+  console.log('public/sample/reports.json differs from this check: run it again with --save')
+  bad++
 }
 process.exit(bad ? 1 : 0)

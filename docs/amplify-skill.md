@@ -78,5 +78,9 @@ Data API, integrations and deployed-backend troubleshooting.
 
 ### Client
 
+- A backend that nobody has used for a while sleeps. On December 24 the first three
+  `check_invoice` calls after an idle period took 8.6 to 8.8 seconds each in the browser, and
+  the sample page showed only a loading line until then. It now opens on saved reports of the
+  same check and replaces them when the live calls return.
 - Only the publishable key reaches the browser. It is inlined at build time from
   `AMPLIFY_BACKEND_URL` and `AMPLIFY_BACKEND_PUBLISHABLE_KEY` for the Data API client.

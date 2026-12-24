@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { backend, count, loadSample, MEASURE_TEXT, money, pct, SCOPE_LONG, totals, type Sample } from './lib/app'
+import { backend, count, loadSample, MEASURE_TEXT, money, pct, savedSample, SCOPE_LONG, totals, type Sample } from './lib/app'
 import { buildRequest, type Snapshot } from './lib/request'
 import { Contracts, SignIn } from './Account'
 import { ReportView } from './Report'
@@ -57,16 +57,33 @@ export default function App() {
   )
 }
 
-function SamplePages({ page }: { page: 'sample' | 'contract' | 'request' }) {
+type Check = 'running' | 'done' | 'failed'
+
+/** The sample's saved reports at once, replaced by the live check's when it returns. */
+function useSample() {
   const [sample, setSample] = useState<Sample | null>(null)
-  const [evidence, setEvidence] = useState<Evidence[]>([])
-  const [error, setError] = useState<string | null>(null)
+  const [check, setCheck] = useState<Check>('running')
   useEffect(() => {
-    loadSample().then(setSample).catch((e) => setError(e instanceof Error ? e.message : String(e)))
+    let live = false
+    savedSample().then((s) => { if (!live) setSample(s) }).catch(() => {})
+    loadSample().then((s) => { live = true; setSample(s); setCheck('done') }).catch(() => setCheck('failed'))
+  }, [])
+  return { sample, check }
+}
+
+const CHECK_TEXT: Record<Check, string> = {
+  running: 'Saved result. The app is checking the invoices again now…',
+  done: 'Checked just now by the app\'s Postgres function.',
+  failed: 'Saved result. The live check didn\'t finish; reload the page to try again.',
+}
+
+function SamplePages({ page }: { page: 'sample' | 'contract' | 'request' }) {
+  const { sample, check } = useSample()
+  const [evidence, setEvidence] = useState<Evidence[]>([])
+  useEffect(() => {
     fetch('./sample/extraction.json').then((r) => r.json()).then((x) => setEvidence(x.evidence)).catch(() => {})
   }, [])
-  if (error) return <main><p className="error">The sample couldn't be checked: {error}</p></main>
-  if (!sample) return <main><p className="muted">Checking the sample invoices…</p></main>
+  if (!sample) return <main>{check === 'failed' ? <p className="error">The sample couldn't be loaded. Reload the page to try again.</p> : <p className="muted">Checking the sample invoices…</p>}</main>
   const { terms, invoices } = sample
   const t = totals(invoices)
   const tabs = (
@@ -109,6 +126,7 @@ function SamplePages({ page }: { page: 'sample' | 'contract' | 'request' }) {
         Order form {terms.order_form} gives {terms.customer} {pct(terms.discount_pct)} off list prices, with {SCOPE_LONG[terms.tier_scope]}{terms.minimum && <>, and sets a minimum of {money(terms.minimum.monthly, terms.currency)} a month in {MEASURE_TEXT[terms.minimum.basis]}</>}.
         {' '}The invoices list only quantity and amount per line, so Applied Terms re-prices each of the {count(t.lines)} lines under the order form and under other ways of counting and discounting, and finds the rule that reproduces the billed amount to the cent.
       </p>
+      <p className="muted" role="status">{CHECK_TEXT[check]}</p>
       <ReportView terms={terms} invoices={invoices} />
       <p className="next">
         <a className="button" href="#/request">Draft the correction request for {money(t.over, terms.currency)}</a>
@@ -122,8 +140,8 @@ function SharedRequest({ token }: { token: string }) {
   const [state, setState] = useState<(Snapshot & { created_at: string }) | null | 'missing'>(null)
   useEffect(() => {
     if (token === 'sample') {
-      // The sample's vendor view is built in the browser, like the rest of the sample.
-      loadSample().then(({ terms, invoices }) => setState({ ...buildRequest(terms, invoices, terms.customer)!, created_at: new Date().toISOString() }))
+      // The sample's vendor view is built in the browser from the saved reports.
+      savedSample().then(({ terms, invoices }) => setState({ ...buildRequest(terms, invoices, terms.customer)!, created_at: new Date().toISOString() }))
       return
     }
     backend.rpc('shared_request', { p_token: token }).then(({ data }) => setState(data ? (data as never) : 'missing'))
